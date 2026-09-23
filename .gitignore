@@ -28,7 +28,10 @@ wheels/
 local_settings.py
 db.sqlite3
 db.sqlite3-journal
+celerybeat-schedule*
+*.db
 media/
+
 staticfiles/
 
 # Node / Frontend
