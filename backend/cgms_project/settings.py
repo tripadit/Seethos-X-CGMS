@@ -199,6 +199,17 @@ MOCK_WHATSAPP_SUCCESS = os.environ.get('MOCK_WHATSAPP_SUCCESS', 'true').lower() 
 MOCK_SMS_SUCCESS = os.environ.get('MOCK_SMS_SUCCESS', 'true').lower() in ('1', 'true', 'yes')
 MOCK_EMAIL_SUCCESS = os.environ.get('MOCK_EMAIL_SUCCESS', 'true').lower() in ('1', 'true', 'yes')
 
+# WhatsApp Business Platform Cloud API Configuration
+WHATSAPP_API_URL = os.environ.get('WHATSAPP_API_URL', 'https://graph.facebook.com/v21.0')
+WHATSAPP_PHONE_NUMBER_ID = os.environ.get('WHATSAPP_PHONE_NUMBER_ID', '')
+WHATSAPP_BUSINESS_ACCOUNT_ID = os.environ.get('WHATSAPP_BUSINESS_ACCOUNT_ID', '')
+WHATSAPP_ACCESS_TOKEN = os.environ.get('WHATSAPP_ACCESS_TOKEN', '')
+WHATSAPP_APP_SECRET = os.environ.get('WHATSAPP_APP_SECRET', 'test_meta_app_secret_cgms_2026')
+WHATSAPP_VERIFY_TOKEN = os.environ.get('WHATSAPP_VERIFY_TOKEN', 'cgms_meta_webhook_verify_token_2026')
+WHATSAPP_USE_MOCK = os.environ.get('WHATSAPP_USE_MOCK', 'false').lower() in ('1', 'true', 'yes')
+WHATSAPP_DEFAULT_TEMPLATE = os.environ.get('WHATSAPP_DEFAULT_TEMPLATE', 'hello_world')
+
+
 # Caches configuration (Redis cache for rate limiting, session, and app caching)
 CACHES = {
     'default': {

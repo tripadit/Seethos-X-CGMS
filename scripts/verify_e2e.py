@@ -303,10 +303,130 @@ def verify_all():
     assert "wards_are_placeholder" in status_res.json()
     print("SUCCESS: Config status endpoint properly reports WARDS_ARE_PLACEHOLDER state.")
 
+    # ------------------------------------------------------------------
+    # Step 13: WhatsApp Cloud API Inbound Webhook & Template Architecture
+    # ------------------------------------------------------------------
+    print_step("13. WhatsApp Cloud API Webhook Handshake, Signature Verification, & Inbound Reply Flow")
+    import hmac
+    import hashlib
+
+    # 1. GET Webhook Handshake Verification
+    verify_token = getattr(settings, 'WHATSAPP_VERIFY_TOKEN', 'cgms_meta_webhook_verify_token_2026')
+    handshake_res = requests.get(f"{BASE_URL}/notifications/whatsapp/webhook/", params={
+        "hub.mode": "subscribe",
+        "hub.verify_token": verify_token,
+        "hub.challenge": "987654321"
+    })
+    print(f"Webhook Handshake response: {handshake_res.status_code}, Body: {handshake_res.text}")
+    assert handshake_res.status_code == 200
+    assert handshake_res.text == "987654321"
+
+    # Bad token handshake must return 403
+    bad_handshake = requests.get(f"{BASE_URL}/notifications/whatsapp/webhook/", params={
+        "hub.mode": "subscribe",
+        "hub.verify_token": "wrong_token",
+        "hub.challenge": "987654321"
+    })
+    assert bad_handshake.status_code == 403
+    print("SUCCESS: WhatsApp webhook GET handshake verifies token and rejects invalid tokens.")
+
+    # 2. POST Signature Verification & Inbound Message Processing
+    app_secret = getattr(settings, 'WHATSAPP_APP_SECRET', 'cgms_meta_test_secret_998877')
+    inbound_payload = {
+        "object": "whatsapp_business_account",
+        "entry": [
+            {
+                "id": "100200300",
+                "changes": [
+                    {
+                        "value": {
+                            "messaging_product": "whatsapp",
+                            "messages": [
+                                {
+                                    "from": "9779843333333",  # Energy & Electrical Dept Head
+                                    "id": f"wamid.LIVE_TEST_{run_id}",
+                                    "timestamp": str(int(time.time())),
+                                    "text": {
+                                        "body": f"Field repair team dispatched to replace line insulator ref {run_id}."
+                                    },
+                                    "type": "text"
+                                }
+                            ]
+                        },
+                        "field": "messages"
+                    }
+                ]
+            }
+        ]
+    }
+    raw_body = json.dumps(inbound_payload).encode('utf-8')
+    valid_sig = "sha256=" + hmac.new(app_secret.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+
+    # Tampered signature must return 403
+    bad_sig_res = requests.post(
+        f"{BASE_URL}/notifications/whatsapp/webhook/",
+        data=raw_body,
+        headers={"Content-Type": "application/json", "X-Hub-Signature-256": "sha256=bad_tampered_signature"}
+    )
+    assert bad_sig_res.status_code == 403
+    print("SUCCESS: Webhook rejected tampered HMAC SHA-256 signature with 403 Forbidden.")
+
+    # Valid signature must process inbound department reply
+    valid_webhook_res = requests.post(
+        f"{BASE_URL}/notifications/whatsapp/webhook/",
+        data=raw_body,
+        headers={"Content-Type": "application/json", "X-Hub-Signature-256": valid_sig}
+    )
+    print(f"Webhook Inbound Reply response: {valid_webhook_res.status_code}, {valid_webhook_res.json()}")
+    assert valid_webhook_res.status_code == 200
+    assert valid_webhook_res.json()["processed_replies"] >= 1
+    print("SUCCESS: Webhook ingested inbound WhatsApp department reply and triggered Celery AI simplification.")
+
+    # Unregistered phone number handled safely
+    unregistered_payload = {
+        "object": "whatsapp_business_account",
+        "entry": [
+            {
+                "changes": [
+                    {
+                        "value": {
+                            "messages": [
+                                {
+                                    "from": "9779899887766",
+                                    "text": {"body": "Unregistered citizen or spam text"},
+                                    "type": "text"
+                                }
+                            ]
+                        }
+                    }
+                ]
+            }
+        ]
+    }
+    unreg_body = json.dumps(unregistered_payload).encode('utf-8')
+    unreg_sig = "sha256=" + hmac.new(app_secret.encode('utf-8'), unreg_body, hashlib.sha256).hexdigest()
+    unreg_res = requests.post(
+        f"{BASE_URL}/notifications/whatsapp/webhook/",
+        data=unreg_body,
+        headers={"Content-Type": "application/json", "X-Hub-Signature-256": unreg_sig}
+    )
+    assert unreg_res.status_code == 200
+    assert unreg_res.json()["unmatched_senders"] == 1
+    print("SUCCESS: Webhook gracefully dropped unmatched phone sender without error.")
+
+    # 3. WhatsApp Template Definitions Schema Check
+    templates_res = requests.get(f"{BASE_URL}/notifications/whatsapp/templates/", headers=admin_headers)
+    assert templates_res.status_code == 200
+    template_list = templates_res.json()["templates"]
+    print(f"Total Meta template schemas configured: {len(template_list)}")
+    assert len(template_list) == 4
+    print("SUCCESS: Meta template definitions endpoint verified.")
+
     print("\n" + "="*70)
-    print("ALL 12 END-TO-END VERIFICATION CHECKS PASSED SUCCESSFULLY!")
+    print("ALL 13 END-TO-END VERIFICATION CHECKS PASSED SUCCESSFULLY!")
     print("="*70 + "\n")
 
 if __name__ == "__main__":
     verify_all()
+
 
