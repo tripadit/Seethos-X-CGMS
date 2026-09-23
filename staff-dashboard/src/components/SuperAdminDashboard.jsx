@@ -26,6 +26,18 @@ export default function SuperAdminDashboard({ activeSubTab }) {
   const [wards, setWards] = useState([]);
   const [notificationLogs, setNotificationLogs] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [wardsArePlaceholder, setWardsArePlaceholder] = useState(false);
+
+  useEffect(() => {
+    apiClient.get('/config-status/')
+      .then(res => {
+        if (res.data && res.data.wards_are_placeholder) {
+          setWardsArePlaceholder(true);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
 
   // Filters for Complaints
   const [statusFilter, setStatusFilter] = useState('');
@@ -218,8 +230,28 @@ export default function SuperAdminDashboard({ activeSubTab }) {
 
   return (
     <div className="max-w-7xl mx-auto px-4 py-8">
+      {/* Placeholder Ward Boundaries Notice Banner */}
+      {wardsArePlaceholder && (
+        <div className="mb-6 p-4 bg-amber-50 border border-amber-300 rounded-lg flex items-start space-x-3 text-amber-900 shadow-xs">
+          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <div className="text-xs space-y-1">
+            <div className="font-bold flex items-center gap-2">
+              <span>NOTICE: Placeholder Ward Boundaries Active</span>
+              <span className="bg-amber-200 text-amber-900 text-[10px] px-2 py-0.5 rounded font-mono font-bold">WARDS_ARE_PLACEHOLDER = TRUE</span>
+            </div>
+            <p className="text-amber-800">
+              The currently active 6 ward boundaries in the database are illustrative bounding boxes around Kathmandu, not official Budhanilkantha Municipality survey boundaries. GPS point-in-polygon routing operates deterministically, but accuracy is illustrative until official survey boundaries are imported.
+            </p>
+            <p className="text-amber-700 font-mono text-[11px]">
+              To import official survey boundaries: <span className="bg-white px-1.5 py-0.5 rounded border border-amber-200 text-slate-800">python manage.py import_ward_boundaries &lt;path_to_boundaries.geojson&gt;</span>
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* Tab 1: All Grievances */}
       {activeSubTab === 'complaints' && (
+
         <div className="space-y-6">
           <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-4 border-b border-slate-200">
             <div>

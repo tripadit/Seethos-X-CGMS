@@ -19,11 +19,23 @@ from authentication.permissions import IsSuperAdminUser
 from authentication.models import OTPRequest
 from notifications.tasks import send_notification_task
 
+class ConfigStatusView(views.APIView):
+    """Returns municipal configuration status, such as whether ward boundaries are placeholder."""
+    permission_classes = [permissions.AllowAny]
+
+    @extend_schema(tags=['Masterdata'])
+    def get(self, request):
+        return Response({
+            'wards_are_placeholder': getattr(settings, 'WARDS_ARE_PLACEHOLDER', True),
+            'system_name': 'Budhanilkantha Municipality CGMS',
+        })
+
 class WardListView(generics.ListAPIView):
     """Lists all municipal wards with boundary polygons."""
     queryset = Ward.objects.all().order_by('number')
     serializer_class = WardSerializer
     permission_classes = [permissions.AllowAny]
+
 
 
 class CategoryViewSet(viewsets.ModelViewSet):
@@ -182,7 +194,9 @@ class SummaryReportView(views.APIView):
     @extend_schema(tags=['Reports'])
     def get(self, request):
         stats = get_system_summary_stats()
+        stats['wards_are_placeholder'] = getattr(settings, 'WARDS_ARE_PLACEHOLDER', True)
         return Response(stats, status=status.HTTP_200_OK)
+
 
 
 class ExportPDFReportView(views.APIView):

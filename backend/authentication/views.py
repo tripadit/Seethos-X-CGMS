@@ -13,20 +13,53 @@ from .serializers import (
     CitizenSerializer
 )
 from notifications.tasks import send_notification_task
+from django_ratelimit.core import is_ratelimited
+
+
+def get_phone_ratelimit_key(group, request):
+    """
+    Extracts the phone number from the request data for per-phone rate limiting.
+    Falls back to remote IP if phone number is not available.
+    """
+    phone = ''
+    if hasattr(request, 'data') and isinstance(request.data, dict):
+        phone = request.data.get('phone', '')
+    phone = str(phone).strip()
+    if phone:
+        return f"phone:{phone}"
+    return f"ip:{request.META.get('REMOTE_ADDR', 'unknown')}"
+
 
 class CitizenRequestOTPView(views.APIView):
     """
     Step 1 of Citizen Auth:
     Citizen enters their phone number to receive a 6-digit OTP code via SMS.
+    Rate limited by phone number (configurable via OTP_REQUEST_RATE_LIMIT).
     """
     permission_classes = [permissions.AllowAny]
 
     @extend_schema(
         tags=['Auth'],
         request=OTPRequestSerializer,
-        responses={200: OpenApiResponse(description="OTP generated and dispatched.")}
+        responses={
+            200: OpenApiResponse(description="OTP generated and dispatched."),
+            429: OpenApiResponse(description="Too many OTP requests for this phone number.")
+        }
     )
     def post(self, request):
+        rate = getattr(settings, 'OTP_REQUEST_RATE_LIMIT', '5/h')
+        if is_ratelimited(
+            request=request,
+            group='citizen_otp_request',
+            key=get_phone_ratelimit_key,
+            rate=rate,
+            increment=True
+        ):
+            return Response(
+                {'error': 'Too many OTP requests for this phone number. Please try again later.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+
         serializer = OTPRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         phone = serializer.validated_data['phone']
@@ -55,6 +88,7 @@ class CitizenVerifyOTPView(views.APIView):
     """
     Step 2 of Citizen Auth:
     Citizen submits the 6-digit code received. On verification, a JWT session is issued.
+    Rate limited by phone number (configurable via OTP_VERIFY_RATE_LIMIT).
     """
     permission_classes = [permissions.AllowAny]
 
@@ -63,10 +97,24 @@ class CitizenVerifyOTPView(views.APIView):
         request=OTPVerifySerializer,
         responses={
             200: OpenApiResponse(description="OTP verified; returns JWT tokens and citizen profile."),
-            400: OpenApiResponse(description="Invalid or expired verification code.")
+            400: OpenApiResponse(description="Invalid or expired verification code."),
+            429: OpenApiResponse(description="Too many verification attempts for this phone number.")
         }
     )
     def post(self, request):
+        rate = getattr(settings, 'OTP_VERIFY_RATE_LIMIT', '5/15m')
+        if is_ratelimited(
+            request=request,
+            group='citizen_otp_verify',
+            key=get_phone_ratelimit_key,
+            rate=rate,
+            increment=True
+        ):
+            return Response(
+                {'error': 'Too many verification attempts for this phone number. Please try again later.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+
         serializer = OTPVerifySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         phone = serializer.validated_data['phone']

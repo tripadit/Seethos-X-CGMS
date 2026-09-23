@@ -416,3 +416,41 @@ class CGMSCoreSystemTests(TestCase):
         self.assertEqual(res_fail.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("Reopen window has expired", res_fail.data['error'])
 
+    # -------------------------------------------------------------
+    # Test 10: Rate limiting on OTP request endpoint (429 on 6th request)
+    # -------------------------------------------------------------
+    def test_10_otp_request_rate_limiting_enforced(self):
+        from django.core.cache import cache
+        cache.clear()
+
+        test_phone = '+9779841999888'
+        url = '/api/v1/auth/citizen/request-otp/'
+
+        # Fire 5 allowed requests within the 1-hour window
+        for i in range(5):
+            res = self.client.post(url, {'phone': test_phone})
+            self.assertEqual(res.status_code, status.HTTP_200_OK, f"Attempt {i+1} should succeed")
+
+        # 6th rapid request within the same hour MUST be rejected with HTTP 429
+        res_6 = self.client.post(url, {'phone': test_phone})
+        self.assertEqual(res_6.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertIn("Too many OTP requests", res_6.data.get('error', ''))
+
+        # A different phone number should NOT be blocked by the first phone's rate limit
+        res_other = self.client.post(url, {'phone': '+9779841999889'})
+        self.assertEqual(res_other.status_code, status.HTTP_200_OK)
+
+        # Also verify OTP verify endpoint rate limiting (5 attempts per 15 minutes)
+        verify_url = '/api/v1/auth/citizen/verify-otp/'
+        for i in range(5):
+            res_v = self.client.post(verify_url, {'phone': test_phone, 'code': '999999'})
+            self.assertEqual(res_v.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 6th attempt to verify code must be rejected with HTTP 429
+        res_v6 = self.client.post(verify_url, {'phone': test_phone, 'code': '999999'})
+        self.assertEqual(res_v6.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertIn("Too many verification attempts", res_v6.data.get('error', ''))
+
+
+
+

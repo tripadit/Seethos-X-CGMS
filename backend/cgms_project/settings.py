@@ -196,6 +196,22 @@ MOCK_WHATSAPP_SUCCESS = os.environ.get('MOCK_WHATSAPP_SUCCESS', 'true').lower() 
 MOCK_SMS_SUCCESS = os.environ.get('MOCK_SMS_SUCCESS', 'true').lower() in ('1', 'true', 'yes')
 MOCK_EMAIL_SUCCESS = os.environ.get('MOCK_EMAIL_SUCCESS', 'true').lower() in ('1', 'true', 'yes')
 
+# Caches configuration (Redis cache for rate limiting, session, and app caching)
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.redis.RedisCache',
+        'LOCATION': os.environ.get('REDIS_CACHE_URL', 'redis://127.0.0.1:6379/1'),
+    }
+}
+
+# OTP Rate Limiting Configuration (requests per phone number)
+OTP_REQUEST_RATE_LIMIT = os.environ.get('OTP_REQUEST_RATE_LIMIT', '5/h')
+OTP_VERIFY_RATE_LIMIT = os.environ.get('OTP_VERIFY_RATE_LIMIT', '5/15m')
+
+# Ward boundaries placeholder indicator
+WARDS_ARE_PLACEHOLDER = os.environ.get('WARDS_ARE_PLACEHOLDER', 'true').lower() in ('1', 'true', 'yes')
+
 # Automated Backup Directory
 BACKUP_DIR = BASE_DIR.parent / 'backups'
 BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+

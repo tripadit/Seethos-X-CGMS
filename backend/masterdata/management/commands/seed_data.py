@@ -1,7 +1,9 @@
+import os
 from django.core.management.base import BaseCommand
 from django.contrib.gis.geos import Polygon
 from authentication.models import User, Citizen
 from masterdata.models import Ward, Department, Category
+
 
 class Command(BaseCommand):
     help = "Seeds standard Wards, Departments, 8 Categories, and initial Staff & Citizen accounts."
@@ -270,6 +272,7 @@ class Command(BaseCommand):
 
         self.stdout.write("Seeding Super Admin and Sample Citizen...")
         # Super Admin
+        admin_password = os.environ.get('ADMIN_PASSWORD', '[REDACTED_PASSWORD]')
         admin, created = User.objects.update_or_create(
             username='admin',
             defaults={
@@ -283,9 +286,10 @@ class Command(BaseCommand):
                 'is_phone_verified': True,
             }
         )
-        admin.set_password('[REDACTED_PASSWORD]')
+        admin.set_password(admin_password)
         admin.save()
-        self.stdout.write("  - Super Admin: admin / [REDACTED_PASSWORD]")
+        self.stdout.write(f"  - Super Admin: admin (password configured via ADMIN_PASSWORD)")
+
 
         # Sample Citizen
         citizen_user, _ = User.objects.update_or_create(

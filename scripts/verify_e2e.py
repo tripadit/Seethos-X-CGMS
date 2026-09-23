@@ -17,8 +17,11 @@ def verify_all():
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "cgms_project.settings")
     django.setup()
     from grievances.models import Complaint
+    from django.core.cache import cache
+    cache.clear()
     cit_phone = "+9779811223344"
     Complaint.objects.filter(citizen__phone=cit_phone).update(status=Complaint.Status.CLOSED)
+
 
     # ------------------------------------------------------------------
     # Step 1: OTP Registration
@@ -172,13 +175,15 @@ def verify_all():
     # ------------------------------------------------------------------
     print_step("8. Super Admin Department Contact Phone Update & OTP Verification Flow")
     # Login as Super Admin
+    admin_password = os.environ.get("ADMIN_PASSWORD", "[REDACTED_PASSWORD]")
     admin_login_res = requests.post(f"{BASE_URL}/auth/staff/login/", json={
         "username": "admin",
-        "password": "[REDACTED_PASSWORD]"
+        "password": admin_password
     })
-    assert admin_login_res.status_code == 200
+    assert admin_login_res.status_code == 200, f"Admin login failed: {admin_login_res.text}"
     admin_token = admin_login_res.json()["tokens"]["access"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
 
     # Department 2 (Water) request phone change
     import random
@@ -283,11 +288,20 @@ def verify_all():
     staff_dash_res = requests.get("http://localhost:5174/")
     print(f"Staff Dashboard (port 5174) response: {staff_dash_res.status_code}")
     assert staff_dash_res.status_code == 200
-    print("SUCCESS: Both frontend applications are serving on ports 5173 and 5174.")
+    # ------------------------------------------------------------------
+    # Step 12: Municipal Configuration & Placeholder Wards Status
+    # ------------------------------------------------------------------
+    print_step("12. Masterdata Status & Placeholder Wards Flag Check")
+    status_res = requests.get(f"{BASE_URL}/config-status/")
+    print(f"Config status response: {status_res.status_code}, {status_res.json()}")
+    assert status_res.status_code == 200
+    assert "wards_are_placeholder" in status_res.json()
+    print("SUCCESS: Config status endpoint properly reports WARDS_ARE_PLACEHOLDER state.")
 
     print("\n" + "="*70)
-    print("ALL 11 END-TO-END VERIFICATION CHECKS PASSED SUCCESSFULLY!")
+    print("ALL 12 END-TO-END VERIFICATION CHECKS PASSED SUCCESSFULLY!")
     print("="*70 + "\n")
 
 if __name__ == "__main__":
     verify_all()
+
