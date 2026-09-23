@@ -25,6 +25,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
   const [categories, setCategories] = useState([]);
   const [wards, setWards] = useState([]);
   const [notificationLogs, setNotificationLogs] = useState([]);
+  const [smsCreditInfo, setSmsCreditInfo] = useState(null);
   const [loading, setLoading] = useState(false);
   const [wardsArePlaceholder, setWardsArePlaceholder] = useState(false);
 
@@ -107,10 +108,16 @@ export default function SuperAdminDashboard({ activeSubTab }) {
 
   const fetchNotificationLogs = async () => {
     try {
-      const res = await apiClient.get('/notifications/logs/');
-      setNotificationLogs(res.data.results || res.data);
+      const [logsRes, creditRes] = await Promise.all([
+        apiClient.get('/notifications/logs/'),
+        apiClient.get('/notifications/sms/credits/').catch(err => ({ data: { credits_available: null, mock: true } }))
+      ]);
+      setNotificationLogs(logsRes.data.results || logsRes.data);
+      if (creditRes && creditRes.data) {
+        setSmsCreditInfo(creditRes.data);
+      }
     } catch (e) {
-      console.error('Failed to load notification logs:', e);
+      console.error('Failed to load notification logs or SMS credits:', e);
     }
   };
 
@@ -596,13 +603,28 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                 Audits all notification events, proving WhatsApp simulation and automatic SMS/Email failover.
               </p>
             </div>
-            <button
-              onClick={fetchNotificationLogs}
-              className="flex items-center space-x-1.5 px-3 py-1.5 bg-white border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>Refresh Logs</span>
-            </button>
+            <div className="flex items-center space-x-3">
+              {smsCreditInfo && (
+                <div className="flex items-center space-x-2 px-3 py-1.5 bg-amber-50 border border-amber-200 rounded text-xs font-semibold text-amber-900 shadow-xs">
+                  <span>Sparrow SMS Credits:</span>
+                  <span className="font-mono font-bold text-amber-950">
+                    {smsCreditInfo.credits_available !== undefined ? smsCreditInfo.credits_available : 'N/A'}
+                  </span>
+                  {smsCreditInfo.mock && (
+                    <span className="px-1.5 py-0.5 bg-amber-200 text-amber-800 text-[10px] rounded uppercase font-mono font-bold">
+                      Mock
+                    </span>
+                  )}
+                </div>
+              )}
+              <button
+                onClick={fetchNotificationLogs}
+                className="flex items-center space-x-1.5 px-3 py-1.5 bg-white border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Refresh Logs</span>
+              </button>
+            </div>
           </div>
 
           <div className="bg-white rounded-lg border border-[#D5D0C7] shadow-xs overflow-hidden">

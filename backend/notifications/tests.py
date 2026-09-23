@@ -19,6 +19,12 @@ from notifications.services.whatsapp_service import (
     send_whatsapp_message,
     get_meta_template_definitions
 )
+from notifications.services.sms_email_service import (
+    normalize_sparrow_phone,
+    send_sparrow_sms,
+    check_sparrow_sms_credit,
+    SPARROW_ERROR_MESSAGES
+)
 
 class WhatsAppIntegrationTests(TestCase):
     def setUp(self):
@@ -343,3 +349,324 @@ class WhatsAppIntegrationTests(TestCase):
 
         # No reply created for our complaint
         self.assertFalse(DepartmentReplyLog.objects.filter(raw_text="Spam or wrong number").exists())
+
+
+class SparrowSMSIntegrationTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+
+        # Seed Ward
+        self.ward = Ward.objects.create(
+            number=2,
+            name='Budhanilkantha Ward 2',
+            boundary=Polygon([
+                (85.3500, 27.7500),
+                (85.3600, 27.7500),
+                (85.3600, 27.7600),
+                (85.3500, 27.7600),
+                (85.3500, 27.7500),
+            ])
+        )
+
+        # Seed Department
+        self.dept = Department.objects.create(
+            name='Department of Water Supply',
+            code='DEPT_WATER',
+            head_name='Er. Sita Thapa',
+            head_phone='+9779841222222',
+            is_active=True,
+            is_phone_confirmed=True
+        )
+
+        # Seed Super Admin
+        self.admin_user = User.objects.create_superuser(
+            username='admin_sms_test',
+            password='TestSuperPassword123!',
+            phone='+9779841000000'
+        )
+
+        # Seed Citizen
+        self.citizen_user = User.objects.create_user(
+            username='citizen_sms_test',
+            password='TestCitizenPassword123!',
+            role=User.Role.CITIZEN,
+            phone='+9779841999999'
+        )
+        self.citizen = Citizen.objects.create(
+            user=self.citizen_user,
+            phone='+9779841999999',
+            full_name='Hari Krishna'
+        )
+
+        # Seed Category & Complaint
+        self.category = Category.objects.create(
+            name='Water Pipeline Leakage',
+            code='WATER_LEAK',
+            default_department=self.dept,
+            default_sla_hours=48,
+            default_reply_sla_hours=24
+        )
+
+        self.complaint = Complaint.objects.create(
+            token='CGMS-2026-SMS001',
+            citizen=self.citizen,
+            category=self.category,
+            department=self.dept,
+            detected_ward=self.ward,
+            title='Main pipe burst',
+            description='Water leaking onto street.',
+            status=Complaint.Status.ASSIGNED,
+            assigned_at=timezone.now()
+        )
+
+    # -------------------------------------------------------------
+    # 1. Phone number normalization & pre-network rejection
+    # -------------------------------------------------------------
+    def test_01_phone_number_normalization_and_validation(self):
+        # International with +977
+        self.assertEqual(normalize_sparrow_phone('+9779841234567'), '9841234567')
+        # Without plus: 977
+        self.assertEqual(normalize_sparrow_phone('9779841234567'), '9841234567')
+        # With leading 0
+        self.assertEqual(normalize_sparrow_phone('09841234567'), '9841234567')
+        # Standard local 10 digits
+        self.assertEqual(normalize_sparrow_phone('9841234567'), '9841234567')
+        # Formatted with spaces and hyphens
+        self.assertEqual(normalize_sparrow_phone('+977 98-4123-4567'), '9841234567')
+
+        # Rejection of malformed numbers before network hit
+        with self.assertRaises(ValueError):
+            normalize_sparrow_phone('')
+        with self.assertRaises(ValueError):
+            normalize_sparrow_phone('12345')
+        with self.assertRaises(ValueError):
+            normalize_sparrow_phone('+15551234567')
+        with self.assertRaises(ValueError):
+            normalize_sparrow_phone('984123')
+        with self.assertRaises(ValueError):
+            # Landline is 8 digits, not 10-digit mobile
+            normalize_sparrow_phone('+97714423456')
+
+        # send_sparrow_sms handles ValueError gracefully and returns 1011 without network call
+        res_invalid = send_sparrow_sms('12345', 'CITIZEN_LOGIN_OTP', 'Test')
+        self.assertFalse(res_invalid['success'])
+        self.assertEqual(res_invalid['response_code'], 1011)
+        self.assertIn("No valid receiver", res_invalid['error'])
+
+    # -------------------------------------------------------------
+    # 2. Mock toggle works and makes zero network calls
+    # -------------------------------------------------------------
+    @override_settings(SPARROW_SMS_USE_MOCK=True, MOCK_SPARROW_SMS_SUCCESS=True)
+    @patch('requests.post')
+    def test_02_mock_toggle_no_network_calls(self, mock_post):
+        res = send_sparrow_sms('+9779841234567', 'CITIZEN_LOGIN_OTP', 'Your code is 123456')
+        mock_post.assert_not_called()
+        self.assertTrue(res['success'])
+        self.assertTrue(res['mock'])
+        self.assertEqual(res['response_code'], 200)
+
+        # Simulated mock failure
+        with override_settings(MOCK_SPARROW_SMS_SUCCESS=False):
+            res_fail = send_sparrow_sms('+9779841234567', 'CITIZEN_LOGIN_OTP', 'Your code is 123456')
+            mock_post.assert_not_called()
+            self.assertFalse(res_fail['success'])
+            self.assertTrue(res_fail['mock'])
+            self.assertEqual(res_fail['response_code'], 1013)
+
+    # -------------------------------------------------------------
+    # 3. Real outbound HTTP POST success parsing
+    # -------------------------------------------------------------
+    @override_settings(
+        SPARROW_SMS_USE_MOCK=False,
+        SPARROW_SMS_TOKEN='live_test_token_123',
+        SPARROW_SMS_FROM='CGMS',
+        SPARROW_SMS_API_URL='https://api.sparrowsms.com/v2/sms/'
+    )
+    @patch('requests.post')
+    def test_03_outbound_sparrow_success_parsing(self, mock_post):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            "count": 1,
+            "response_code": 200,
+            "response": "1 message has been queued for delivery"
+        }
+        mock_post.return_value = mock_resp
+
+        res = send_sparrow_sms('+9779841234567', 'CITIZEN_LOGIN_OTP', 'Your code is 654321')
+        self.assertTrue(res['success'])
+        self.assertEqual(res['count'], 1)
+        self.assertEqual(res['response_code'], 200)
+        self.assertFalse(res['mock'])
+
+        # Verify POST data passed to Sparrow API
+        mock_post.assert_called_once()
+        call_kwargs = mock_post.call_args[1]
+        self.assertEqual(call_kwargs['data']['token'], 'live_test_token_123')
+        self.assertEqual(call_kwargs['data']['from'], 'CGMS')
+        # Crucial: local 10-digit number without +977 prefix
+        self.assertEqual(call_kwargs['data']['to'], '9841234567')
+        self.assertEqual(call_kwargs['data']['text'], 'Your code is 654321')
+
+    # -------------------------------------------------------------
+    # 4. Error code mapping (1002, 1008, 1011, 1013) and NotificationLog
+    # -------------------------------------------------------------
+    @override_settings(
+        SPARROW_SMS_USE_MOCK=False,
+        SPARROW_SMS_TOKEN='live_test_token_123',
+        SPARROW_SMS_FROM='CGMS'
+    )
+    @patch('requests.post')
+    def test_04_sparrow_error_codes_mapping_and_logging(self, mock_post):
+        error_scenarios = [
+            (1002, "Invalid Token"),
+            (1008, "Invalid Sender (the 'from' doesn't match an approved Sender ID)"),
+            (1011, "No valid receiver (malformed/invalid phone number)"),
+            (1013, "Insufficient Credits"),
+        ]
+
+        for code, expected_desc in error_scenarios:
+            mock_resp = MagicMock()
+            mock_resp.status_code = 403
+            mock_resp.json.return_value = {
+                "response_code": code,
+                "response": SPARROW_ERROR_MESSAGES.get(code, "Error")
+            }
+            mock_post.return_value = mock_resp
+
+            # Run async notification task for OTP (routes directly to Sparrow SMS)
+            task_result = send_notification_task(
+                recipient='+9779841234567',
+                message_type='CITIZEN_LOGIN_OTP',
+                content=f'Testing error code {code}'
+            )
+
+            self.assertEqual(task_result['status'], 'FAILED')
+            self.assertEqual(task_result['response_code'], code)
+
+            # Confirm specific error code and description logged in NotificationLog
+            log = NotificationLog.objects.get(id=task_result['log_id'])
+            self.assertEqual(log.status, NotificationLog.Status.FAILED)
+            self.assertEqual(log.channel_attempted, NotificationLog.Channel.SMS)
+            self.assertIn(f"Sparrow SMS Error ({code})", log.error_message)
+
+    # -------------------------------------------------------------
+    # 5. WhatsApp failure triggers Sparrow SMS fallback
+    # -------------------------------------------------------------
+    @override_settings(
+        WHATSAPP_USE_MOCK=False,
+        WHATSAPP_ACCESS_TOKEN='bad_wa_token',
+        WHATSAPP_PHONE_NUMBER_ID='12345',
+        SPARROW_SMS_USE_MOCK=True,
+        MOCK_SPARROW_SMS_SUCCESS=True
+    )
+    @patch('requests.post')
+    def test_05_whatsapp_failure_triggers_sparrow_fallback(self, mock_post):
+        # Simulate Meta API error on WhatsApp call
+        mock_resp = MagicMock()
+        mock_resp.status_code = 400
+        mock_resp.headers = {'content-type': 'application/json'}
+        mock_resp.json.return_value = {
+            'error': {'message': 'Template not found', 'code': 100}
+        }
+        mock_post.return_value = mock_resp
+
+        # Standard grievance notification (attempts WhatsApp first, then falls back to SMS)
+        result = send_notification_task(
+            recipient='+9779841999999',
+            message_type='CITIZEN_REGISTRATION',
+            content='Your grievance CGMS-2026-SMS001 was registered.',
+            complaint_id=self.complaint.id
+        )
+
+        self.assertEqual(result['status'], 'FALLBACK_SENT')
+        self.assertEqual(result['channel'], 'SMS')
+
+        log = NotificationLog.objects.get(id=result['log_id'])
+        self.assertTrue(log.fallback_used)
+        self.assertEqual(log.fallback_channel, 'SMS')
+        self.assertIn("Recovered via Sparrow SMS fallback", log.error_message)
+
+        # Test both channels failing
+        with override_settings(MOCK_SPARROW_SMS_SUCCESS=False):
+            result_both_fail = send_notification_task(
+                recipient='+9779841999999',
+                message_type='CITIZEN_REGISTRATION',
+                content='Testing failure of both channels.',
+                complaint_id=self.complaint.id
+            )
+            self.assertEqual(result_both_fail['status'], 'FAILED')
+            fail_log = NotificationLog.objects.get(id=result_both_fail['log_id'])
+            self.assertEqual(fail_log.status, NotificationLog.Status.FAILED)
+            self.assertEqual(fail_log.fallback_channel, 'SMS')
+            self.assertIn('WhatsApp: Meta Cloud API Error (100)', fail_log.error_message)
+            self.assertIn('SMS: Sparrow SMS Error (1013)', fail_log.error_message)
+
+    # -------------------------------------------------------------
+    # 6. Direct OTP routing through Sparrow SMS client
+    # -------------------------------------------------------------
+    @override_settings(SPARROW_SMS_USE_MOCK=True, MOCK_SPARROW_SMS_SUCCESS=True)
+    def test_06_direct_otp_routes_to_sparrow_sms(self):
+        otp_msg = "Your CGMS verification code is: 554433. Valid for 10 minutes."
+        result = send_notification_task(
+            recipient='+9779841999999',
+            message_type='CITIZEN_LOGIN_OTP',
+            content=otp_msg
+        )
+
+        self.assertEqual(result['status'], 'SENT')
+        self.assertEqual(result['channel'], 'SMS')
+
+        log = NotificationLog.objects.get(id=result['log_id'])
+        self.assertEqual(log.channel_attempted, NotificationLog.Channel.SMS)
+        self.assertFalse(log.fallback_used)
+        self.assertEqual(log.status, NotificationLog.Status.SENT)
+
+    # -------------------------------------------------------------
+    # 7. Credit balance check helper & Super Admin endpoint
+    # -------------------------------------------------------------
+    def test_07_sparrow_sms_credit_check_endpoint(self):
+        url = '/api/v1/notifications/sms/credits/'
+
+        # Non-authenticated user rejected
+        unauth_resp = self.client.get(url)
+        self.assertEqual(unauth_resp.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # Regular citizen rejected (403 Forbidden)
+        self.client.force_authenticate(user=self.citizen_user)
+        cit_resp = self.client.get(url)
+        self.assertEqual(cit_resp.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Super Admin access - Mock Mode
+        self.client.force_authenticate(user=self.admin_user)
+        with override_settings(SPARROW_SMS_USE_MOCK=True):
+            res_mock = self.client.get(url)
+            self.assertEqual(res_mock.status_code, status.HTTP_200_OK)
+            self.assertEqual(res_mock.data['credits_available'], 9999)
+            self.assertTrue(res_mock.data['mock'])
+
+        # Super Admin access - Real Mode with patched HTTP GET
+        with override_settings(
+            SPARROW_SMS_USE_MOCK=False,
+            SPARROW_SMS_TOKEN='live_token_777',
+            SPARROW_SMS_CREDIT_URL='https://api.sparrowsms.com/v2/credit/'
+        ):
+            with patch('requests.get') as mock_get:
+                mock_resp = MagicMock()
+                mock_resp.status_code = 200
+                mock_resp.json.return_value = {
+                    "credits_available": 450,
+                    "response_code": 200
+                }
+                mock_get.return_value = mock_resp
+
+                res_live = self.client.get(url)
+                self.assertEqual(res_live.status_code, status.HTTP_200_OK)
+                self.assertEqual(res_live.data['credits_available'], 450)
+                self.assertEqual(res_live.data['response_code'], 200)
+                self.assertFalse(res_live.data['mock'])
+
+                # Verify GET query param ?token=live_token_777
+                mock_get.assert_called_once()
+                self.assertEqual(mock_get.call_args[1]['params']['token'], 'live_token_777')
+

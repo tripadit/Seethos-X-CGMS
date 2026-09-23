@@ -209,6 +209,15 @@ WHATSAPP_VERIFY_TOKEN = os.environ.get('WHATSAPP_VERIFY_TOKEN', 'cgms_meta_webho
 WHATSAPP_USE_MOCK = os.environ.get('WHATSAPP_USE_MOCK', 'false').lower() in ('1', 'true', 'yes')
 WHATSAPP_DEFAULT_TEMPLATE = os.environ.get('WHATSAPP_DEFAULT_TEMPLATE', 'hello_world')
 
+# Sparrow SMS API Configuration (Nepal Carrier SMS Gateway & WhatsApp Fallback)
+SPARROW_SMS_TOKEN = os.environ.get('SPARROW_SMS_TOKEN', '')
+SPARROW_SMS_FROM = os.environ.get('SPARROW_SMS_FROM', 'CGMS')
+SPARROW_SMS_API_URL = os.environ.get('SPARROW_SMS_API_URL', 'https://api.sparrowsms.com/v2/sms/')
+SPARROW_SMS_CREDIT_URL = os.environ.get('SPARROW_SMS_CREDIT_URL', 'https://api.sparrowsms.com/v2/credit/')
+SPARROW_SMS_USE_MOCK = os.environ.get('SPARROW_SMS_USE_MOCK', 'true').lower() in ('1', 'true', 'yes')
+MOCK_SPARROW_SMS_SUCCESS = os.environ.get('MOCK_SPARROW_SMS_SUCCESS', 'true').lower() in ('1', 'true', 'yes')
+
+
 
 # Caches configuration (Redis cache for rate limiting, session, and app caching)
 CACHES = {

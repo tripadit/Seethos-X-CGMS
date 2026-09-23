@@ -1,31 +1,237 @@
+import re
+import time
 import logging
+from typing import Dict, Any, Optional
+import requests
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
-def send_sms_fallback(recipient: str, message_type: str, content: str, complaint=None) -> dict:
+# Official Sparrow SMS response codes and standard descriptions
+SPARROW_ERROR_MESSAGES = {
+    1002: "Invalid Token",
+    1008: "Invalid Sender (the 'from' doesn't match an approved Sender ID)",
+    1011: "No valid receiver (malformed/invalid phone number)",
+    1013: "Insufficient Credits",
+}
+
+
+def normalize_sparrow_phone(phone: str) -> str:
     """
-    SMS/Email fallback gateway.
-    Exercised when WhatsApp delivery reports failure.
-    Configurable via settings.MOCK_SMS_SUCCESS.
+    Normalizes a phone number to local 10-digit Nepal mobile format (e.g. 98XXXXXXXX).
+    Converts:
+      +97798XXXXXXXX -> 98XXXXXXXX
+      97798XXXXXXXX  -> 98XXXXXXXX
+      098XXXXXXXX    -> 98XXXXXXXX
+      98XXXXXXXX     -> 98XXXXXXXX
+    Rejects malformed numbers before hitting the network.
+    """
+    if not phone:
+        raise ValueError("Phone number cannot be empty.")
+
+    cleaned = re.sub(r'[\s\-\(\)\+]', '', str(phone).strip())
+    if cleaned.startswith('977') and len(cleaned) == 13:
+        cleaned = cleaned[3:]
+    elif cleaned.startswith('0') and len(cleaned) == 11:
+        cleaned = cleaned[1:]
+
+    # Nepali mobile numbers must be exactly 10 digits starting with 9
+    if not (len(cleaned) == 10 and cleaned.isdigit() and cleaned.startswith('9')):
+        raise ValueError(
+            f"Invalid mobile format '{phone}'. Nepali mobile numbers must be exactly 10 digits starting with 9."
+        )
+    return cleaned
+
+
+def send_sparrow_sms(
+    recipient: str,
+    message_type: str,
+    content: str,
+    complaint=None,
+    max_retries: int = 3
+) -> Dict[str, Any]:
+    """
+    Sends an SMS via the Sparrow SMS API gateway (POST https://api.sparrowsms.com/v2/sms/).
+    Unified client reused for:
+      1. Direct OTP dispatch (citizen login & department phone confirmation)
+      2. WhatsApp-failure SMS fallback
+    
+    Parses JSON response and logs specific Sparrow error codes (1002, 1008, 1011, 1013).
+    Supports configurable offline mock for automated tests and development.
     """
     logger.info(
-        f"[SMS/Email Fallback Attempt] To: {recipient} | Type: {message_type} | "
+        f"[Sparrow SMS Dispatch] To: {recipient} | Type: {message_type} | "
         f"Complaint: {getattr(complaint, 'token', 'N/A')} | Content: {content[:80]}..."
     )
-    
-    if getattr(settings, 'MOCK_SMS_SUCCESS', True):
-        logger.info(f"[SMS Gateway Success] Fallback SMS successfully delivered to {recipient}.")
-        return {
-            'success': True,
-            'channel': 'SMS',
-            'error': None
-        }
-    else:
-        err = "SMS Gateway Provider Error: Network carrier unreachable."
-        logger.error(f"[SMS Gateway Failed] {err}")
+
+    # 1. Enforce local 10-digit format and reject malformed numbers before network hit
+    try:
+        clean_recipient = normalize_sparrow_phone(recipient)
+    except ValueError as e:
+        err = f"Sparrow SMS Error (1011): No valid receiver ({str(e)})"
+        logger.error(f"[Sparrow SMS Phone Validation Failed] Recipient '{recipient}': {err}")
         return {
             'success': False,
             'channel': 'SMS',
-            'error': err
+            'response_code': 1011,
+            'error': err,
+            'mock': getattr(settings, 'SPARROW_SMS_USE_MOCK', True),
         }
+
+    use_mock = getattr(settings, 'SPARROW_SMS_USE_MOCK', True)
+    token = getattr(settings, 'SPARROW_SMS_TOKEN', '').strip()
+
+    # 2. Configurable Mock Mode (offline testing / CI without burning credits)
+    if use_mock or not token:
+        if getattr(settings, 'MOCK_SPARROW_SMS_SUCCESS', True):
+            logger.info(f"[Sparrow SMS Mock Success] Dispatched SMS to {clean_recipient}")
+            return {
+                'success': True,
+                'channel': 'SMS',
+                'response_code': 200,
+                'count': 1,
+                'mock': True,
+                'error': None
+            }
+        else:
+            err = "Sparrow SMS Error (1013): Insufficient Credits (Simulated Mock Failure)"
+            logger.warning(f"[Sparrow SMS Mock Failure Simulated] Recipient {clean_recipient}: {err}")
+            return {
+                'success': False,
+                'channel': 'SMS',
+                'response_code': 1013,
+                'mock': True,
+                'error': err
+            }
+
+    # 3. Real HTTP POST to Sparrow SMS Gateway
+    api_url = getattr(settings, 'SPARROW_SMS_API_URL', 'https://api.sparrowsms.com/v2/sms/')
+    from_sender = getattr(settings, 'SPARROW_SMS_FROM', 'CGMS').strip()
+
+    payload = {
+        'token': token,
+        'from': from_sender,
+        'to': clean_recipient,
+        'text': content
+    }
+
+    last_error = None
+    last_response_code = None
+
+    for attempt in range(1, max_retries + 1):
+        try:
+            resp = requests.post(api_url, data=payload, timeout=10)
+            try:
+                data = resp.json()
+            except ValueError:
+                data = {}
+
+            response_code = data.get('response_code', resp.status_code)
+            last_response_code = response_code
+
+            # Sparrow Success: HTTP 200 with response_code 200
+            if resp.status_code == 200 and response_code == 200:
+                logger.info(f"[Sparrow SMS Sent] Queued to {clean_recipient}: {data.get('response', 'Success')}")
+                return {
+                    'success': True,
+                    'channel': 'SMS',
+                    'response_code': 200,
+                    'count': data.get('count', 1),
+                    'mock': False,
+                    'error': None
+                }
+
+            # Known Sparrow Permanent Error Codes: 1002, 1008, 1011, 1013
+            if response_code in [1002, 1008, 1011, 1013]:
+                err_detail = SPARROW_ERROR_MESSAGES.get(response_code, data.get('response', 'Gateway rejected request'))
+                last_error = f"Sparrow SMS Error ({response_code}): {err_detail}"
+                logger.error(f"[Sparrow SMS Permanent Error] Recipient {clean_recipient}: {last_error}")
+                # Do NOT retry permanent errors
+                break
+
+            # Other HTTP client errors (4xx) - do not retry unless 429
+            if 400 <= resp.status_code < 500 and resp.status_code != 429:
+                err_detail = data.get('response', resp.text)
+                last_error = f"Sparrow SMS Error ({response_code}): {err_detail}"
+                logger.error(f"[Sparrow SMS Client Error] Status {resp.status_code}: {last_error}")
+                break
+
+            # Transient errors: 429, 5xx
+            err_detail = data.get('response', resp.text)
+            last_error = f"Sparrow SMS Transient Error ({response_code}): {err_detail}"
+            logger.warning(
+                f"[Sparrow SMS Gateway Error] Attempt {attempt}/{max_retries}. Status: {resp.status_code}: {last_error}"
+            )
+
+        except requests.exceptions.RequestException as e:
+            last_error = f"Sparrow SMS Connection Error: {str(e)}"
+            last_response_code = 503
+            logger.warning(f"[Sparrow SMS Connection Failed] Attempt {attempt}/{max_retries}: {last_error}")
+
+        if attempt < max_retries:
+            backoff_delay = 2 ** (attempt - 1)
+            time.sleep(backoff_delay)
+
+    logger.error(f"[Sparrow SMS Delivery Failed] Recipient {clean_recipient}: {last_error}")
+    return {
+        'success': False,
+        'channel': 'SMS',
+        'response_code': last_response_code or 500,
+        'mock': False,
+        'error': last_error or "Unknown Sparrow SMS Error"
+    }
+
+
+def check_sparrow_sms_credit() -> Dict[str, Any]:
+    """
+    Checks credit balance via Sparrow SMS API:
+    GET https://api.sparrowsms.com/v2/credit/?token=<token>
+    Response: {"credits_available": 450, "response_code": 200}
+    """
+    use_mock = getattr(settings, 'SPARROW_SMS_USE_MOCK', True)
+    token = getattr(settings, 'SPARROW_SMS_TOKEN', '').strip()
+
+    if use_mock or not token:
+        return {
+            'credits_available': 9999,
+            'response_code': 200,
+            'mock': True,
+            'error': None
+        }
+
+    credit_url = getattr(settings, 'SPARROW_SMS_CREDIT_URL', 'https://api.sparrowsms.com/v2/credit/')
+    try:
+        resp = requests.get(credit_url, params={'token': token}, timeout=10)
+        try:
+            data = resp.json()
+        except ValueError:
+            data = {}
+
+        code = data.get('response_code', resp.status_code)
+        if resp.status_code == 200 and code == 200:
+            return {
+                'credits_available': data.get('credits_available', 0),
+                'response_code': 200,
+                'mock': False,
+                'error': None
+            }
+        else:
+            err_desc = SPARROW_ERROR_MESSAGES.get(code, data.get('response', 'Failed to fetch credit balance'))
+            return {
+                'credits_available': 0,
+                'response_code': code,
+                'mock': False,
+                'error': f"Sparrow SMS Credit Error ({code}): {err_desc}"
+            }
+    except requests.exceptions.RequestException as e:
+        return {
+            'credits_available': 0,
+            'response_code': 503,
+            'mock': False,
+            'error': f"Sparrow SMS Credit Connection Error: {str(e)}"
+        }
+
+
+# Aliases for unified SMS interface and backward compatibility
+check_credit = check_sparrow_sms_credit
+send_sms_fallback = send_sparrow_sms

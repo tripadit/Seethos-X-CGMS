@@ -422,8 +422,75 @@ def verify_all():
     assert len(template_list) == 4
     print("SUCCESS: Meta template definitions endpoint verified.")
 
+    # ------------------------------------------------------------------
+    # Step 14: Sparrow SMS Gateway Integration & Super Admin Credits Check
+    # ------------------------------------------------------------------
+    print_step("14. Sparrow SMS Gateway Integration, Credits Endpoint & Channel Failover")
+    from notifications.models import NotificationLog
+    from notifications.tasks import send_notification_task
+    from unittest.mock import patch
+
+    # 1. Super Admin Credit Check Endpoint
+    credit_res = requests.get(f"{BASE_URL}/notifications/sms/credits/", headers=admin_headers)
+    assert credit_res.status_code == 200
+    credit_data = credit_res.json()
+    print(f"Sparrow SMS Credits Check: {credit_data}")
+    assert "credits_available" in credit_data
+    assert credit_data["response_code"] == 200
+    print("SUCCESS: Super Admin Sparrow SMS credit endpoint returned valid balance.")
+
+    # Non-superadmin access blocked
+    cit_credit_res = requests.get(f"{BASE_URL}/notifications/sms/credits/", headers=cit_headers)
+    assert cit_credit_res.status_code == 403
+    print("SUCCESS: Non-superadmin access to SMS credits properly blocked with 403 Forbidden.")
+
+    # 2. Direct OTP SMS routing check
+    # Check that NotificationLog recorded the OTP dispatch via SMS channel
+    time.sleep(1) # Allow background Celery worker to finish logging
+    otp_logs = NotificationLog.objects.filter(recipient=cit_phone, message_type='CITIZEN_LOGIN_OTP')
+    if otp_logs.exists():
+        otp_log = otp_logs.first()
+        assert otp_log.channel_attempted == NotificationLog.Channel.SMS
+        assert otp_log.fallback_used is False
+        print(f"SUCCESS: Direct OTP dispatch verified via Sparrow SMS channel (Log ID #{otp_log.id}).")
+
+    # 3. WhatsApp Failure -> Sparrow SMS Fallback Verification
+    with patch("notifications.tasks.send_whatsapp_message") as mock_wa:
+        mock_wa.return_value = {
+            "success": False,
+            "channel": "WHATSAPP",
+            "error": "Simulated WhatsApp Meta Cloud Outage"
+        }
+        fallback_res = send_notification_task(
+            recipient=cit_phone,
+            message_type="CITIZEN_REGISTRATION",
+            content="Grievance token confirmation via SMS fallback",
+            complaint_id=primary_id
+        )
+        assert fallback_res["status"] == "FALLBACK_SENT"
+        assert fallback_res["channel"] == "SMS"
+        fb_log = NotificationLog.objects.get(id=fallback_res["log_id"])
+        assert fb_log.fallback_used is True
+        assert fb_log.fallback_channel == "SMS"
+        assert "Simulated WhatsApp Meta Cloud Outage" in fb_log.error_message
+        assert "Recovered via Sparrow SMS fallback" in fb_log.error_message
+        print("SUCCESS: Outbound WhatsApp failure seamlessly failed over to Sparrow SMS.")
+
+    # 4. Phone Number Normalization & Pre-Network Error 1011
+    invalid_sms_res = send_notification_task(
+        recipient="12345",
+        message_type="CITIZEN_LOGIN_OTP",
+        content="Testing invalid phone number"
+    )
+    assert invalid_sms_res["status"] == "FAILED"
+    assert invalid_sms_res["response_code"] == 1011
+    err_log = NotificationLog.objects.get(id=invalid_sms_res["log_id"])
+    assert "1011" in err_log.error_message
+    assert err_log.channel_attempted == NotificationLog.Channel.SMS
+    print("SUCCESS: Malformed phone numbers pre-validated and rejected with Sparrow error code 1011.")
+
     print("\n" + "="*70)
-    print("ALL 13 END-TO-END VERIFICATION CHECKS PASSED SUCCESSFULLY!")
+    print("ALL 14 END-TO-END VERIFICATION CHECKS PASSED SUCCESSFULLY!")
     print("="*70 + "\n")
 
 if __name__ == "__main__":

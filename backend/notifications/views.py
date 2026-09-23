@@ -17,6 +17,7 @@ from .models import NotificationLog
 from .serializers import NotificationLogSerializer
 from .tasks import process_department_reply_task
 from .services.whatsapp_service import get_meta_template_definitions
+from .services.sms_email_service import check_sparrow_sms_credit
 from authentication.permissions import IsSuperAdminUser
 
 logger = logging.getLogger(__name__)
@@ -217,3 +218,22 @@ class WhatsAppTemplateListView(views.APIView):
             'default_template': getattr(settings, 'WHATSAPP_DEFAULT_TEMPLATE', 'hello_world'),
             'sandbox_enabled': getattr(settings, 'WHATSAPP_DEFAULT_TEMPLATE', 'hello_world') == 'hello_world'
         })
+
+
+class SparrowSMSCreditView(views.APIView):
+    """
+    Super Admin endpoint to check remaining Sparrow SMS gateway credits.
+    """
+    permission_classes = [IsSuperAdminUser]
+
+    @extend_schema(
+        tags=['Notifications'],
+        description="Check remaining Sparrow SMS credit balance for OTP and fallback dispatches.",
+        responses={
+            200: OpenApiResponse(description="Sparrow SMS credit balance information.")
+        }
+    )
+    def get(self, request):
+        credit_data = check_sparrow_sms_credit()
+        return Response(credit_data, status=status.HTTP_200_OK)
+
