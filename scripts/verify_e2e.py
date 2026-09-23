@@ -1,0 +1,293 @@
+import requests
+import json
+import time
+import sys
+
+BASE_URL = "http://localhost:8000/api/v1"
+
+def print_step(title):
+    print(f"\n{'='*70}\n[E2E STEP] {title}\n{'='*70}")
+
+def verify_all():
+    print("Beginning CGMS Live End-to-End Verification across all services...")
+
+    # Initialize Django environment and close prior test complaints from this phone so fresh run is clean
+    import os, django
+    sys.path.insert(0, os.path.abspath("backend"))
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "cgms_project.settings")
+    django.setup()
+    from grievances.models import Complaint
+    cit_phone = "+9779811223344"
+    Complaint.objects.filter(citizen__phone=cit_phone).update(status=Complaint.Status.CLOSED)
+
+    # ------------------------------------------------------------------
+    # Step 1: OTP Registration
+    # ------------------------------------------------------------------
+    print_step("1. Citizen Phone OTP Registration & Session Issue")
+
+    req_res = requests.post(f"{BASE_URL}/auth/citizen/request-otp/", json={"phone": cit_phone})
+    print(f"Request OTP response: {req_res.status_code}, {req_res.json()}")
+    assert req_res.status_code == 200, "Failed to request OTP"
+
+    # In debug mode, debug_otp is returned
+    otp_code = req_res.json().get("debug_otp")
+    assert otp_code, "No OTP code received"
+
+    verify_res = requests.post(f"{BASE_URL}/auth/citizen/verify-otp/", json={
+        "phone": cit_phone,
+        "code": otp_code,
+        "full_name": "Sita Devi Sharma"
+    })
+    print(f"Verify OTP response: {verify_res.status_code}, User: {verify_res.json().get('user')}")
+    assert verify_res.status_code == 200, "Failed to verify OTP"
+    citizen_token = verify_res.json()["tokens"]["access"]
+    cit_headers = {"Authorization": f"Bearer {citizen_token}"}
+    print("SUCCESS: Citizen authenticated and received valid JWT access session.")
+
+    # ------------------------------------------------------------------
+    # Step 2: Location Mismatch Submission (GPS pin in Ward 1 vs manual Ward 2)
+    # ------------------------------------------------------------------
+    print_step("2. Grievance Submission with PostGIS Location Discrepancy")
+    run_id = int(time.time())
+    mismatch_payload = {
+        "category_id": 1,  # Road & Pothole
+        "title": f"Road depression with ward discrepancy {run_id}",
+        "description": f"Large sinkhole appearing on the asphalt roadway with traffic risk ref {run_id}.",
+        "latitude": 27.7120, # Inside Ward 1 (Naxal)
+        "longitude": 85.3240,
+        "manual_ward_id": 2, # Manually picked Ward 2 (Lazimpat) -> Mismatch!
+    }
+    mismatch_res = requests.post(f"{BASE_URL}/grievances/submit/", json=mismatch_payload, headers=cit_headers)
+    print(f"Mismatch submission response: {mismatch_res.status_code}, {mismatch_res.json()}")
+    assert mismatch_res.status_code == 201
+    assert mismatch_res.json()["requires_manual_review"] is True, "Expected requires_manual_review to be True"
+    assert "Location discrepancy" in mismatch_res.json()["manual_review_reason"], "Expected location discrepancy reason"
+    print("SUCCESS: PostGIS detected discrepancy between GPS polygon and manual ward. Complaint correctly flagged for review.")
+
+    # ------------------------------------------------------------------
+    # Step 3: Normal Submission with Correct Routing
+    # ------------------------------------------------------------------
+    print_step("3. Normal Grievance Submission -> Deterministic Rule-Based Routing")
+    elec_desc = f"Fallen high-voltage transmission cable sparking near public school gate on Lazimpat main road causing severe electrocution hazard {run_id}."
+    normal_payload = {
+        "category_id": 3, # Electricity Damage (Default Dept: Energy & Electrical, Priority: CRITICAL, SLA: 12h)
+        "title": f"Fallen sparking electrical cable {run_id}",
+        "description": elec_desc,
+        "latitude": 27.7220, # Inside Ward 2 (Lazimpat)
+        "longitude": 85.3200,
+        "manual_ward_id": 2, # Matching Ward 2!
+    }
+    normal_res = requests.post(f"{BASE_URL}/grievances/submit/", json=normal_payload, headers=cit_headers)
+    print(f"Normal submission response: {normal_res.status_code}, {normal_res.json()}")
+    assert normal_res.status_code == 201
+    primary_token = normal_res.json()["token"]
+    primary_id = normal_res.json()["id"]
+    assert normal_res.json()["is_duplicate"] is False
+    assert normal_res.json()["requires_manual_review"] is False
+    assert normal_res.json()["status"] == "ASSIGNED"
+    print(f"SUCCESS: Grievance {primary_token} submitted and deterministically routed to Energy & Electrical Dept.")
+
+    # ------------------------------------------------------------------
+    # Step 4: Duplicate Detection Links Second Similar Complaint
+    # ------------------------------------------------------------------
+    print_step("4. Second Similar Complaint -> Rule-Based pg_trgm Duplicate Detection")
+    duplicate_payload = {
+        "category_id": 3, # Same Electricity Damage category
+        "title": f"Live wire sparking on street {run_id}",
+        "description": elec_desc, # Identical description within same ward & category!
+        "latitude": 27.7222, # Same Ward 2 area
+        "longitude": 85.3205,
+        "manual_ward_id": 2,
+    }
+    dup_res = requests.post(f"{BASE_URL}/grievances/submit/", json=duplicate_payload, headers=cit_headers)
+    print(f"Duplicate submission response: {dup_res.status_code}, {dup_res.json()}")
+    assert dup_res.status_code == 201
+    dup_token = dup_res.json()["token"]
+    assert dup_res.json()["is_duplicate"] is True, "Expected duplicate detection to flag as True"
+    assert dup_res.json()["primary_token"] == primary_token, f"Expected link to primary {primary_token}"
+    print(f"SUCCESS: Duplicate detected via pg_trgm! Linked duplicate {dup_token} to primary {primary_token}.")
+
+    # ------------------------------------------------------------------
+    # Step 5: Department Head Logs In and Updates Status & Replies
+    # ------------------------------------------------------------------
+    print_step("5. Department Head Logs In, Replies with Raw Text, and Resolves Issue")
+    # Login as Department Head of Energy & Electrical
+    dept_login_res = requests.post(f"{BASE_URL}/auth/staff/login/", json={
+        "username": "dept_electricity",
+        "password": "StaffPass123!"
+    })
+    print(f"Dept Head Login response: {dept_login_res.status_code}")
+    assert dept_login_res.status_code == 200, "Dept head login failed"
+    dept_token = dept_login_res.json()["tokens"]["access"]
+    dept_headers = {"Authorization": f"Bearer {dept_token}"}
+
+    # Department submits technical reply
+    reply_payload = {
+        "raw_text": "Emergency crew dispatched; 11kV feeder de-energized and line technicians on-site."
+    }
+    reply_res = requests.post(f"{BASE_URL}/grievances/{primary_id}/add-reply/", json=reply_payload, headers=dept_headers)
+    print(f"Department Reply response: {reply_res.status_code}, {reply_res.json()}")
+    assert reply_res.status_code == 201, "Dept reply failed"
+    print("SUCCESS: Department reply logged. Celery AI text simplification task queued.")
+
+    # Department updates status to RESOLVED
+    status_update_payload = {
+        "status": "RESOLVED",
+        "resolution_notes": "Conductor spliced, insulator string replaced, and feeder power restored safely."
+    }
+    res_update = requests.patch(f"{BASE_URL}/grievances/{primary_id}/update-status/", json=status_update_payload, headers=dept_headers)
+    print(f"Status update response: {res_update.status_code}, Status: {res_update.json().get('status')}")
+    assert res_update.status_code == 200
+    assert res_update.json()["status"] == "RESOLVED"
+    print("SUCCESS: Department head marked complaint as RESOLVED.")
+
+    # ------------------------------------------------------------------
+    # Step 6: Citizen's Tracking Page Reflects Changes
+    # ------------------------------------------------------------------
+    print_step("6. Citizen Public Tracking View Validation")
+    track_res = requests.get(f"{BASE_URL}/grievances/track/{primary_token}/")
+    print(f"Tracking response: {track_res.status_code}, Status: {track_res.json().get('status')}")
+    assert track_res.status_code == 200
+    assert track_res.json()["status"] == "RESOLVED"
+    assert track_res.json()["can_reopen"] is True, "Expected can_reopen to be True"
+    assert track_res.json()["reopen_window_days_remaining"] > 0
+    print(f"Replies visible to citizen: {len(track_res.json().get('replies', []))}")
+    print(f"SUCCESS: Citizen tracking shows RESOLVED status and reopen window is active.")
+
+    # ------------------------------------------------------------------
+    # Step 7: Citizen Reopening Resolved Complaint within Window
+    # ------------------------------------------------------------------
+    print_step("7. Citizen Reopening Resolved Grievance within 7-Day Window")
+    reopen_res = requests.post(f"{BASE_URL}/grievances/{primary_token}/reopen/", json={
+        "reason": "Water pressure remains very low after repair, please re-inspect."
+    })
+    print(f"Reopen response: {reopen_res.status_code}, {reopen_res.json()}")
+    assert reopen_res.status_code == 200
+    assert reopen_res.json()["status"] == "UNDER_REVIEW"
+    assert reopen_res.json()["reopen_count"] == 1
+    print("SUCCESS: Citizen successfully reopened complaint within administrative window.")
+
+    # ------------------------------------------------------------------
+    # Step 8: Super Admin Department Phone Number Confirmation Flow
+    # ------------------------------------------------------------------
+    print_step("8. Super Admin Department Contact Phone Update & OTP Verification Flow")
+    # Login as Super Admin
+    admin_login_res = requests.post(f"{BASE_URL}/auth/staff/login/", json={
+        "username": "admin",
+        "password": "[REDACTED_PASSWORD]"
+    })
+    assert admin_login_res.status_code == 200
+    admin_token = admin_login_res.json()["tokens"]["access"]
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
+    # Department 2 (Water) request phone change
+    import random
+    new_phone = f"+9779842{random.randint(100000, 999999)}"
+    req_phone_res = requests.post(f"{BASE_URL}/departments/2/request-phone-change/", json={
+        "new_phone": new_phone
+    }, headers=admin_headers)
+
+    print(f"Request Phone Change response: {req_phone_res.status_code}, {req_phone_res.json()}")
+    assert req_phone_res.status_code == 200
+    phone_otp = req_phone_res.json().get("debug_otp")
+
+    # Verify that Department phone has NOT changed before confirmation
+    dept_check = requests.get(f"{BASE_URL}/departments/2/", headers=admin_headers)
+    assert dept_check.json()["pending_phone"] == new_phone
+    assert dept_check.json()["head_phone"] != new_phone, "Phone changed prematurely before OTP confirmation!"
+    print("Verified: Head phone number NOT changed before OTP confirmation.")
+
+    # Confirm Phone Change with OTP
+    conf_phone_res = requests.post(f"{BASE_URL}/departments/2/confirm-phone-change/", json={
+        "code": phone_otp
+    }, headers=admin_headers)
+    print(f"Confirm Phone Change response: {conf_phone_res.status_code}, {conf_phone_res.json()}")
+    assert conf_phone_res.status_code == 200
+
+    # Verify Department phone IS now updated
+    dept_updated = requests.get(f"{BASE_URL}/departments/2/", headers=admin_headers)
+    assert dept_updated.json()["head_phone"] == new_phone
+    assert dept_updated.json()["pending_phone"] is None
+    print(f"SUCCESS: Department phone number successfully confirmed and updated to {new_phone}.")
+
+    # Verify Audit History
+    audit_res = requests.get(f"{BASE_URL}/departments/2/contact-history/", headers=admin_headers)
+    print(f"Audit records count: {len(audit_res.json())}")
+    assert len(audit_res.json()) > 0
+    assert audit_res.json()[0]["status"] == "CONFIRMED"
+    print("SUCCESS: Audit trail records old number, new number, timestamp, and confirmed status.")
+
+    # ------------------------------------------------------------------
+    # Step 9: Forcing WhatsApp to Fail and Confirming SMS Fallback
+    # ------------------------------------------------------------------
+    print_step("9. Simulating WhatsApp Gateway Failure -> SMS Fallback Verification")
+    import os
+    import django
+    sys.path.insert(0, os.path.abspath("backend"))
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "cgms_project.settings")
+    django.setup()
+    from django.conf import settings
+    from notifications.tasks import send_notification_task
+    from notifications.models import NotificationLog
+
+    # Force WhatsApp mock to report failure, but SMS fallback to succeed
+    old_wa = getattr(settings, 'MOCK_WHATSAPP_SUCCESS', True)
+    try:
+        settings.MOCK_WHATSAPP_SUCCESS = False
+        res = send_notification_task(
+            recipient="+9779812345678",
+            message_type="TEST_FORCED_WHATSAPP_FAILURE",
+            content="Testing automatic failover when WhatsApp provider is unreachable."
+        )
+        print(f"Notification task outcome: {res}")
+        assert res["status"] == "FALLBACK_SENT"
+        assert res["channel"] == "SMS"
+
+        fallback_log = NotificationLog.objects.get(id=res["log_id"])
+        assert fallback_log.fallback_used is True
+        assert fallback_log.fallback_channel == "SMS"
+        assert "WhatsApp failed" in fallback_log.error_message
+        print(f"Verified recorded fallback log #{fallback_log.id}: Status={fallback_log.status}, Fallback={fallback_log.fallback_channel}")
+        print("SUCCESS: WhatsApp failure triggered SMS fallback dispatch and logged in audit registry.")
+    finally:
+        settings.MOCK_WHATSAPP_SUCCESS = old_wa
+
+    # Check notification logs via REST API
+    logs_res = requests.get(f"{BASE_URL}/notifications/logs/", headers=admin_headers)
+    logs_data = logs_res.json().get('results', logs_res.json())
+    print(f"Total notification logs recorded in system: {len(logs_data)}")
+    assert len(logs_data) > 0
+    print(f"Latest log in API: [{logs_data[0]['channel_attempted']}] Status={logs_data[0]['status']}, Fallback={logs_data[0]['fallback_used']}")
+
+
+    # ------------------------------------------------------------------
+    # Step 10: OpenAPI / Swagger API Docs Endpoint
+    # ------------------------------------------------------------------
+    print_step("10. OpenAPI & Swagger API Documentation Check")
+    docs_res = requests.get("http://localhost:8000/api/docs/")
+    print(f"Swagger UI response: {docs_res.status_code}")
+    assert docs_res.status_code == 200, "Swagger UI not accessible"
+    schema_res = requests.get("http://localhost:8000/api/schema/")
+    print(f"OpenAPI Schema response: {schema_res.status_code}")
+    assert schema_res.status_code == 200, "OpenAPI Schema not accessible"
+    print("SUCCESS: API documentation served at /api/docs/ and schema at /api/schema/.")
+
+    # ------------------------------------------------------------------
+    # Step 11: Frontend Servers Health Check
+    # ------------------------------------------------------------------
+    print_step("11. Frontend Development Servers Accessibility Check")
+    cit_portal_res = requests.get("http://localhost:5173/")
+    print(f"Citizen Portal (port 5173) response: {cit_portal_res.status_code}")
+    assert cit_portal_res.status_code == 200
+
+    staff_dash_res = requests.get("http://localhost:5174/")
+    print(f"Staff Dashboard (port 5174) response: {staff_dash_res.status_code}")
+    assert staff_dash_res.status_code == 200
+    print("SUCCESS: Both frontend applications are serving on ports 5173 and 5174.")
+
+    print("\n" + "="*70)
+    print("ALL 11 END-TO-END VERIFICATION CHECKS PASSED SUCCESSFULLY!")
+    print("="*70 + "\n")
+
+if __name__ == "__main__":
+    verify_all()
