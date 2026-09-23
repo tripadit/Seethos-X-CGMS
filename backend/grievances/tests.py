@@ -83,7 +83,7 @@ class CGMSCoreSystemTests(TestCase):
         # Seed Super Admin
         self.admin = User.objects.create_superuser(
             username='admin_test',
-            password='[REDACTED_PASSWORD]',
+            password=os.environ.get('ADMIN_PASSWORD', 'test_admin_secure_pass_2026'),
             email='admin@test.gov.np',
             role=User.Role.SUPER_ADMIN,
             phone='+9779800000001'

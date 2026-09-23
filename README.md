@@ -64,15 +64,16 @@ The **Citizen Grievance Management System (CGMS)** is a rule-based municipal pla
 
 | Role | Username / Phone | Password | Notes |
 | :--- | :--- | :--- | :--- |
-| **Super Admin** | `admin` | `[REDACTED_PASSWORD]` | Municipal Super Administrator |
-| **Dept Head: Roads** | `dept_roads` | `StaffPass123!` | Dept of Infrastructure & Roads |
-| **Dept Head: Water** | `dept_water` | `StaffPass123!` | Dept of Water Supply & Sewerage |
-| **Dept Head: Energy** | `dept_electricity` | `StaffPass123!` | Dept of Energy & Electrical |
-| **Dept Head: Waste** | `dept_sanitation` | `StaffPass123!` | Dept of Waste Management |
-| **Dept Head: Education** | `dept_education` | `StaffPass123!` | Dept of Education |
-| **Dept Head: Health** | `dept_health` | `StaffPass123!` | Dept of Public Health |
-| **Dept Head: Lighting** | `dept_lighting` | `StaffPass123!` | Dept of Electrical & Street Lighting |
-| **Citizen (OTP)** | `+9779812345678` | Dynamic OTP (logged in console / dev response) | Ram Bahadur Shrestha |
+| **Super Admin** | `admin` | *(Set via `ADMIN_PASSWORD` in `.env`)* | Municipal Super Administrator |
+| **Dept Head: Roads** | `dept_roads` | *(Set via `STAFF_PASSWORD` in `.env`)* | Dept of Infrastructure & Roads |
+| **Dept Head: Water** | `dept_water` | *(Set via `STAFF_PASSWORD` in `.env`)* | Dept of Water Supply & Sewerage |
+| **Dept Head: Energy** | `dept_electricity` | *(Set via `STAFF_PASSWORD` in `.env`)* | Dept of Energy & Electrical |
+| **Dept Head: Waste** | `dept_sanitation` | *(Set via `STAFF_PASSWORD` in `.env`)* | Dept of Waste Management |
+| **Dept Head: Education** | `dept_education` | *(Set via `STAFF_PASSWORD` in `.env`)* | Dept of Education |
+| **Dept Head: Health** | `dept_health` | *(Set via `STAFF_PASSWORD` in `.env`)* | Dept of Public Health |
+| **Dept Head: Lighting** | `dept_lighting` | *(Set via `STAFF_PASSWORD` in `.env`)* | Dept of Electrical & Street Lighting |
+| **Citizen (OTP)** | `+9779812345678` | Dynamic OTP (logged in console / SMS fallback) | Ram Bahadur Shrestha |
+
 
 ---
 

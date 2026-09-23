@@ -31,9 +31,9 @@ export default function Login({ onLoginSuccess }) {
     }
   };
 
-  const handleQuickFill = (u, p) => {
+  const handleQuickFill = (u) => {
     setUsername(u);
-    setPassword(p);
+    setPassword('');
   };
 
   return (
@@ -108,40 +108,40 @@ export default function Login({ onLoginSuccess }) {
           {/* Quick Demo Credentials */}
           <div className="mt-8 pt-5 border-t border-slate-200 text-xs">
             <span className="text-slate-500 font-semibold uppercase tracking-wider block mb-2">
-              Quick Role Switch (Development):
+              Quick Role Switch (Username Helper):
             </span>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => handleQuickFill('admin', '[REDACTED_PASSWORD]')}
+                onClick={() => handleQuickFill('admin')}
                 className="p-2 border border-slate-300 rounded bg-slate-50 hover:bg-slate-100 text-left transition-colors"
               >
                 <div className="font-bold text-slate-800">Super Admin</div>
-                <div className="text-[10px] text-slate-500">admin</div>
+                <div className="text-[10px] text-slate-500">Username: admin</div>
               </button>
               <button
                 type="button"
-                onClick={() => handleQuickFill('dept_roads', 'StaffPass123!')}
+                onClick={() => handleQuickFill('dept_roads')}
                 className="p-2 border border-slate-300 rounded bg-slate-50 hover:bg-slate-100 text-left transition-colors"
               >
                 <div className="font-bold text-slate-800">Dept Head: Roads</div>
-                <div className="text-[10px] text-slate-500">dept_roads</div>
+                <div className="text-[10px] text-slate-500">Username: dept_roads</div>
               </button>
               <button
                 type="button"
-                onClick={() => handleQuickFill('dept_water', 'StaffPass123!')}
+                onClick={() => handleQuickFill('dept_water')}
                 className="p-2 border border-slate-300 rounded bg-slate-50 hover:bg-slate-100 text-left transition-colors"
               >
                 <div className="font-bold text-slate-800">Dept Head: Water</div>
-                <div className="text-[10px] text-slate-500">dept_water</div>
+                <div className="text-[10px] text-slate-500">Username: dept_water</div>
               </button>
               <button
                 type="button"
-                onClick={() => handleQuickFill('dept_electricity', 'StaffPass123!')}
+                onClick={() => handleQuickFill('dept_electricity')}
                 className="p-2 border border-slate-300 rounded bg-slate-50 hover:bg-slate-100 text-left transition-colors"
               >
                 <div className="font-bold text-slate-800">Dept Head: Electricity</div>
-                <div className="text-[10px] text-slate-500">dept_electricity</div>
+                <div className="text-[10px] text-slate-500">Username: dept_electricity</div>
               </button>
             </div>
           </div>

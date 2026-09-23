@@ -175,7 +175,11 @@ def verify_all():
     # ------------------------------------------------------------------
     print_step("8. Super Admin Department Contact Phone Update & OTP Verification Flow")
     # Login as Super Admin
-    admin_password = os.environ.get("ADMIN_PASSWORD", "[REDACTED_PASSWORD]")
+    admin_password = os.environ.get("ADMIN_PASSWORD")
+    if not admin_password:
+        from dotenv import load_dotenv
+        load_dotenv(os.path.abspath("backend/.env"))
+        admin_password = os.environ.get("ADMIN_PASSWORD")
     admin_login_res = requests.post(f"{BASE_URL}/auth/staff/login/", json={
         "username": "admin",
         "password": admin_password
@@ -183,6 +187,7 @@ def verify_all():
     assert admin_login_res.status_code == 200, f"Admin login failed: {admin_login_res.text}"
     admin_token = admin_login_res.json()["tokens"]["access"]
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
+
 
 
     # Department 2 (Water) request phone change

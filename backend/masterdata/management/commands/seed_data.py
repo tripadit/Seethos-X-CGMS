@@ -272,7 +272,12 @@ class Command(BaseCommand):
 
         self.stdout.write("Seeding Super Admin and Sample Citizen...")
         # Super Admin
-        admin_password = os.environ.get('ADMIN_PASSWORD', '[REDACTED_PASSWORD]')
+        admin_password = os.environ.get('ADMIN_PASSWORD')
+        if not admin_password:
+            import secrets
+            admin_password = secrets.token_urlsafe(24)
+            self.stdout.write(f"  - Auto-generated Super Admin password: {admin_password}")
+
         admin, created = User.objects.update_or_create(
             username='admin',
             defaults={
