@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'DM Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #F8F7F4;
+    color: #1A202C;
+  }
+
+  h1, h2, h3, .font-serif-civic {
+    font-family: 'Spectral', Georgia, serif;
+  }
+}
