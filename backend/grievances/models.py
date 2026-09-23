@@ -1,3 +1,271 @@
-from django.db import models
+import uuid
+from datetime import timedelta
+from django.contrib.gis.db import models
+from django.conf import settings
+from django.utils import timezone
 
-# Create your models here.
+class Complaint(models.Model):
+    class Status(models.TextChoices):
+        SUBMITTED = 'SUBMITTED', 'Submitted'
+        UNDER_REVIEW = 'UNDER_REVIEW', 'Under Review'
+        ASSIGNED = 'ASSIGNED', 'Assigned'
+        IN_PROGRESS = 'IN_PROGRESS', 'In Progress'
+        RESOLVED = 'RESOLVED', 'Resolved'
+        CLOSED = 'CLOSED', 'Closed'
+
+    class Priority(models.TextChoices):
+        LOW = 'LOW', 'Low'
+        MEDIUM = 'MEDIUM', 'Medium'
+        HIGH = 'HIGH', 'High'
+        CRITICAL = 'CRITICAL', 'Critical'
+
+    # Human-readable tracking token
+    token = models.CharField(max_length=32, unique=True, db_index=True)
+    
+    citizen = models.ForeignKey(
+        'authentication.Citizen',
+        on_delete=models.CASCADE,
+        related_name='complaints'
+    )
+    category = models.ForeignKey(
+        'masterdata.Category',
+        on_delete=models.PROTECT,
+        related_name='complaints'
+    )
+    department = models.ForeignKey(
+        'masterdata.Department',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='complaints'
+    )
+    
+    title = models.CharField(max_length=255)
+    description = models.TextField()
+    status = models.CharField(
+        max_length=30,
+        choices=Status.choices,
+        default=Status.SUBMITTED,
+        db_index=True
+    )
+    priority = models.CharField(
+        max_length=20,
+        choices=Priority.choices,
+        default=Priority.MEDIUM
+    )
+
+    # Location handling (PostGIS)
+    location = models.PointField(srid=4326, null=True, blank=True)
+    manual_ward = models.ForeignKey(
+        'masterdata.Ward',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='manual_complaints'
+    )
+    detected_ward = models.ForeignKey(
+        'masterdata.Ward',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='detected_complaints'
+    )
+    effective_ward = models.ForeignKey(
+        'masterdata.Ward',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='complaints'
+    )
+    
+    # Flags
+    requires_manual_review = models.BooleanField(default=False)
+    manual_review_reason = models.TextField(blank=True)
+    is_duplicate = models.BooleanField(default=False)
+
+    # Attachments
+    image = models.ImageField(upload_to='complaints/images/', null=True, blank=True)
+    voice_note = models.FileField(upload_to='complaints/voice/', null=True, blank=True)
+
+    # Resolution & Proof
+    resolution_proof = models.FileField(upload_to='complaints/resolutions/', null=True, blank=True)
+    resolution_notes = models.TextField(blank=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+
+    # Citizen Feedback
+    citizen_rating = models.PositiveSmallIntegerField(null=True, blank=True)  # 1 to 5
+    citizen_feedback = models.TextField(blank=True)
+    feedback_submitted_at = models.DateTimeField(null=True, blank=True)
+
+    # Reopen Tracking
+    reopened_at = models.DateTimeField(null=True, blank=True)
+    reopen_count = models.PositiveIntegerField(default=0)
+    reopen_reason = models.TextField(blank=True)
+
+    # SLA 1: Resolution SLA (complaint assigned -> resolved)
+    assigned_at = models.DateTimeField(null=True, blank=True)
+    resolution_deadline = models.DateTimeField(null=True, blank=True)
+    is_resolution_breached = models.BooleanField(default=False)
+
+    # SLA 2: Department Head Reply SLA (department notified -> they respond)
+    dept_notified_at = models.DateTimeField(null=True, blank=True)
+    reply_deadline = models.DateTimeField(null=True, blank=True)
+    dept_replied_at = models.DateTimeField(null=True, blank=True)
+    reply_reminder_count = models.PositiveIntegerField(default=0)
+    last_reply_reminder_at = models.DateTimeField(null=True, blank=True)
+    is_reply_breached = models.BooleanField(default=False)
+
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"[{self.token}] {self.title} ({self.status})"
+
+    @classmethod
+    def generate_token(cls) -> str:
+        # Generates a human-readable unique token e.g. CGMS-2026-A8K92F
+        year = timezone.now().year
+        suffix = uuid.uuid4().hex[:6].upper()
+        return f"CGMS-{year}-{suffix}"
+
+    def can_reopen(self) -> bool:
+        if self.status != self.Status.RESOLVED:
+            return False
+        if not self.resolved_at:
+            return False
+        reopen_cutoff = self.resolved_at + timedelta(days=settings.COMPLAINT_REOPEN_WINDOW_DAYS)
+        return timezone.now() <= reopen_cutoff
+
+
+class ComplaintLink(models.Model):
+    """Links duplicate complaints to a primary complaint."""
+    primary_complaint = models.ForeignKey(
+        Complaint,
+        on_delete=models.CASCADE,
+        related_name='linked_duplicates'
+    )
+    duplicate_complaint = models.OneToOneField(
+        Complaint,
+        on_delete=models.CASCADE,
+        related_name='duplicate_link'
+    )
+    similarity_score = models.FloatField(default=0.0)
+    linked_at = models.DateTimeField(auto_now_add=True)
+    
+    # Split flow (department head marks wrongly-linked duplicate as independent)
+    is_split = models.BooleanField(default=False)
+    split_at = models.DateTimeField(null=True, blank=True)
+    split_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True
+    )
+    split_reason = models.TextField(blank=True)
+
+    def __str__(self):
+        return f"Duplicate {self.duplicate_complaint.token} -> Primary {self.primary_complaint.token} (Score: {self.similarity_score:.2f})"
+
+
+class ReassignmentLog(models.Model):
+    complaint = models.ForeignKey(
+        Complaint,
+        on_delete=models.CASCADE,
+        related_name='reassignment_history'
+    )
+    from_department = models.ForeignKey(
+        'masterdata.Department',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='+'
+    )
+    to_department = models.ForeignKey(
+        'masterdata.Department',
+        on_delete=models.PROTECT,
+        related_name='+'
+    )
+    reassigned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True
+    )
+    reason = models.TextField()
+    reassigned_at = models.DateTimeField(auto_now_add=True)
+    old_resolution_deadline = models.DateTimeField(null=True, blank=True)
+    new_resolution_deadline = models.DateTimeField()
+
+    def __str__(self):
+        return f"Reassigned {self.complaint.token} to {self.to_department.name}"
+
+
+class EscalationLog(models.Model):
+    class Type(models.TextChoices):
+        RESOLUTION_BREACH = 'RESOLUTION_BREACH', 'Resolution SLA Breach'
+        REPLY_BREACH = 'REPLY_BREACH', 'Reply SLA Breach'
+        MANUAL_REVIEW_REQUIRED = 'MANUAL_REVIEW_REQUIRED', 'Manual Review Required'
+        UNASSIGNED_OTHERS = 'UNASSIGNED_OTHERS', 'Unassigned Others Category'
+
+    complaint = models.ForeignKey(
+        Complaint,
+        on_delete=models.CASCADE,
+        related_name='escalations'
+    )
+    escalation_type = models.CharField(
+        max_length=50,
+        choices=Type.choices
+    )
+    escalated_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True
+    )
+    escalated_at = models.DateTimeField(auto_now_add=True)
+    details = models.TextField(blank=True)
+    is_resolved = models.BooleanField(default=False)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"Escalation [{self.escalation_type}] on {self.complaint.token}"
+
+
+class DepartmentReplyLog(models.Model):
+    class AIStatus(models.TextChoices):
+        PENDING = 'PENDING', 'Pending AI Processing'
+        COMPLETED = 'COMPLETED', 'Completed'
+        FAILED = 'FAILED', 'Failed'
+        FALLBACK_USED = 'FALLBACK_USED', 'Fallback Used'
+
+    complaint = models.ForeignKey(
+        Complaint,
+        on_delete=models.CASCADE,
+        related_name='replies'
+    )
+    department = models.ForeignKey(
+        'masterdata.Department',
+        on_delete=models.CASCADE
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True
+    )
+    raw_text = models.TextField()
+    simplified_text = models.TextField(blank=True)
+    ai_processing_status = models.CharField(
+        max_length=30,
+        choices=AIStatus.choices,
+        default=AIStatus.PENDING
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at']
+
+    def __str__(self):
+        return f"Reply on {self.complaint.token} by {self.author} ({self.ai_processing_status})"

@@ -1,3 +1,91 @@
+import random
+from datetime import timedelta
 from django.db import models
+from django.contrib.auth.models import AbstractUser
+from django.utils import timezone
 
-# Create your models here.
+class User(AbstractUser):
+    class Role(models.TextChoices):
+        SUPER_ADMIN = 'SUPER_ADMIN', 'Super Admin'
+        DEPT_HEAD = 'DEPT_HEAD', 'Department Head'
+        CITIZEN = 'CITIZEN', 'Citizen'
+
+    role = models.CharField(max_length=20, choices=Role.choices, default=Role.CITIZEN)
+    phone = models.CharField(max_length=20, unique=True, null=True, blank=True)
+    department = models.ForeignKey(
+        'masterdata.Department',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='staff_members'
+    )
+    is_phone_verified = models.BooleanField(default=False)
+
+    def is_super_admin(self):
+        return self.role == self.Role.SUPER_ADMIN or self.is_superuser
+
+    def is_dept_head(self):
+        return self.role == self.Role.DEPT_HEAD
+
+    def is_citizen_user(self):
+        return self.role == self.Role.CITIZEN
+
+    def __str__(self):
+        return f"{self.username} ({self.get_role_display()})"
+
+
+class Citizen(models.Model):
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='citizen_profile')
+    phone = models.CharField(max_length=20, unique=True, db_index=True)
+    full_name = models.CharField(max_length=150)
+    created_at = models.DateTimeField(auto_now_add=True)
+    is_active = models.BooleanField(default=True)
+
+    def __str__(self):
+        return f"{self.full_name} ({self.phone})"
+
+
+class OTPRequest(models.Model):
+    class Purpose(models.TextChoices):
+        CITIZEN_AUTH = 'CITIZEN_AUTH', 'Citizen Authentication'
+        DEPT_PHONE_CONFIRM = 'DEPT_PHONE_CONFIRM', 'Department Phone Confirmation'
+
+    phone = models.CharField(max_length=20, db_index=True)
+    code = models.CharField(max_length=6)
+    purpose = models.CharField(max_length=30, choices=Purpose.choices, default=Purpose.CITIZEN_AUTH)
+    is_verified = models.BooleanField(default=False)
+    attempts = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+
+    @classmethod
+    def generate_otp(cls, phone: str, purpose: str = Purpose.CITIZEN_AUTH, validity_minutes: int = 10) -> 'OTPRequest':
+        # 6-digit random code
+        code = f"{random.randint(100000, 999999)}"
+        # Invalidate previous unverified OTPs for the same phone & purpose
+        cls.objects.filter(phone=phone, purpose=purpose, is_verified=False).delete()
+        expires_at = timezone.now() + timedelta(minutes=validity_minutes)
+        return cls.objects.create(
+            phone=phone,
+            code=code,
+            purpose=purpose,
+            expires_at=expires_at
+        )
+
+    def is_valid(self, input_code: str) -> bool:
+        if self.is_verified:
+            return False
+        if timezone.now() > self.expires_at:
+            return False
+        if self.attempts >= 5:
+            return False
+        self.attempts += 1
+        self.save(update_fields=['attempts'])
+        if self.code == input_code:
+            self.is_verified = True
+            self.save(update_fields=['is_verified'])
+            return True
+        return False
+
+    def __str__(self):
+        return f"OTP for {self.phone} ({self.purpose}) - Verified: {self.is_verified}"
