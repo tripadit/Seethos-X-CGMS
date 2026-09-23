@@ -1,3 +1,418 @@
-from django.test import TestCase
+from datetime import timedelta
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from django.contrib.gis.geos import Point, Polygon
+from rest_framework.test import APIClient
+from rest_framework import status
 
-# Create your tests here.
+from authentication.models import User, Citizen, OTPRequest
+from masterdata.models import Ward, Department, DepartmentContactHistory, Category
+from grievances.models import Complaint, ComplaintLink, ReassignmentLog, EscalationLog, DepartmentReplyLog
+from notifications.models import NotificationLog
+from grievances.tasks import hourly_sla_sweep_task
+from masterdata.tasks import perform_database_backup
+
+class CGMSCoreSystemTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+
+        # Seed Ward 1 (Naxal) and Ward 2 (Lazimpat)
+        self.ward1 = Ward.objects.create(
+            number=1,
+            name='Naxal',
+            municipality_name='Kathmandu Metropolitan City',
+            boundary=Polygon([
+                (85.3200, 27.7080),
+                (85.3300, 27.7080),
+                (85.3300, 27.7180),
+                (85.3200, 27.7180),
+                (85.3200, 27.7080),
+            ])
+        )
+        self.ward2 = Ward.objects.create(
+            number=2,
+            name='Lazimpat',
+            municipality_name='Kathmandu Metropolitan City',
+            boundary=Polygon([
+                (85.3150, 27.7181),
+                (85.3250, 27.7181),
+                (85.3250, 27.7280),
+                (85.3150, 27.7280),
+                (85.3150, 27.7181),
+            ])
+        )
+
+        # Seed Departments
+        self.dept_roads = Department.objects.create(
+            name='Department of Infrastructure & Roads',
+            code='DEPT_ROADS',
+            head_name='Er. Rajesh Koirala',
+            head_phone='+9779841111111',
+            is_active=True,
+            is_phone_confirmed=True
+        )
+        self.dept_water = Department.objects.create(
+            name='Department of Water Supply & Sewerage',
+            code='DEPT_WATER',
+            head_name='Sunita Shakya',
+            head_phone='+9779842222222',
+            is_active=True,
+            is_phone_confirmed=True
+        )
+
+        # Seed Categories
+        self.cat_road = Category.objects.create(
+            name='Road & Pothole',
+            code='ROAD_POTHOLE',
+            default_department=self.dept_roads,
+            default_priority=Category.Priority.HIGH,
+            default_sla_hours=48,
+            default_reply_sla_hours=24,
+            is_active=True
+        )
+        self.cat_others = Category.objects.create(
+            name='Others',
+            code='OTHERS',
+            default_department=None,  # Super Admin queue
+            default_priority=Category.Priority.MEDIUM,
+            default_sla_hours=72,
+            default_reply_sla_hours=48,
+            is_active=True
+        )
+
+        # Seed Super Admin
+        self.admin = User.objects.create_superuser(
+            username='admin_test',
+            password='[REDACTED_PASSWORD]',
+            email='admin@test.gov.np',
+            role=User.Role.SUPER_ADMIN,
+            phone='+9779800000001'
+        )
+
+        # Seed Citizen
+        self.citizen_user = User.objects.create_user(
+            username='citizen_test',
+            password='CitizenPass123!',
+            phone='+9779812345678',
+            role=User.Role.CITIZEN
+        )
+        self.citizen = Citizen.objects.create(
+            user=self.citizen_user,
+            phone='+9779812345678',
+            full_name='Test Citizen'
+        )
+
+    # -------------------------------------------------------------
+    # Test 1: OTP flow issuing a working JWT session
+    # -------------------------------------------------------------
+    def test_01_otp_flow_issues_working_jwt_session(self):
+        test_phone = '+9779899999999'
+
+        # 1. Request OTP
+        req_res = self.client.post('/api/v1/auth/citizen/request-otp/', {'phone': test_phone})
+        self.assertEqual(req_res.status_code, status.HTTP_200_OK)
+
+        otp_record = OTPRequest.objects.filter(phone=test_phone).first()
+        self.assertIsNotNone(otp_record)
+        self.assertEqual(len(otp_record.code), 6)
+
+        # 2. Verify OTP
+        verify_res = self.client.post('/api/v1/auth/citizen/verify-otp/', {
+            'phone': test_phone,
+            'code': otp_record.code,
+            'full_name': 'Ram Thapa'
+        })
+        self.assertEqual(verify_res.status_code, status.HTTP_200_OK)
+        self.assertIn('tokens', verify_res.data)
+        access_token = verify_res.data['tokens']['access']
+
+        # 3. Test accessing protected endpoint using the returned JWT token
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {access_token}')
+        me_res = self.client.get('/api/v1/auth/me/')
+        self.assertEqual(me_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(me_res.data['phone'], test_phone)
+        self.client.credentials()  # reset
+
+    # -------------------------------------------------------------
+    # Test 2: Complaint submission -> correct rule-based routing
+    # -------------------------------------------------------------
+    def test_02_complaint_submission_correct_rule_based_routing(self):
+        self.client.force_authenticate(user=self.citizen_user)
+
+        # Inside Ward 1 coordinates: lat=27.7120, lng=85.3240
+        payload = {
+            'category_id': self.cat_road.id,
+            'title': 'Deep pothole outside Bhatbhateni Naxal',
+            'description': 'A dangerous 2-foot pothole has opened up causing traffic accidents.',
+            'latitude': 27.7120,
+            'longitude': 85.3240,
+            'manual_ward_id': self.ward1.id
+        }
+        res = self.client.post('/api/v1/grievances/submit/', payload)
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertFalse(res.data['is_duplicate'])
+        self.assertFalse(res.data['requires_manual_review'])
+
+        complaint = Complaint.objects.get(id=res.data['id'])
+        self.assertEqual(complaint.department, self.dept_roads)
+        self.assertEqual(complaint.priority, Category.Priority.HIGH)
+        self.assertEqual(complaint.status, Complaint.Status.ASSIGNED)
+        self.assertEqual(complaint.effective_ward, self.ward1)
+        self.assertIsNotNone(complaint.resolution_deadline)
+
+        # Category "Others" routes to Super Admin review queue with no dept
+        payload_others = {
+            'category_id': self.cat_others.id,
+            'title': 'Unusual encroachment in local pond',
+            'description': 'Someone is dumping debris into ancient pond.',
+            'latitude': 27.7120,
+            'longitude': 85.3240,
+        }
+        res_others = self.client.post('/api/v1/grievances/submit/', payload_others)
+        self.assertEqual(res_others.status_code, status.HTTP_201_CREATED)
+        c_others = Complaint.objects.get(id=res_others.data['id'])
+        self.assertIsNone(c_others.department)
+        self.assertEqual(c_others.status, Complaint.Status.UNDER_REVIEW)
+        self.assertTrue(c_others.requires_manual_review)
+
+    # -------------------------------------------------------------
+    # Test 3: PostGIS ward mismatch detection
+    # -------------------------------------------------------------
+    def test_03_postgis_ward_mismatch_detection(self):
+        self.client.force_authenticate(user=self.citizen_user)
+
+        # GPS coordinates are inside Ward 1 (lat 27.7120, lng 85.3240),
+        # but citizen manually selects Ward 2 (Lazimpat)!
+        payload = {
+            'category_id': self.cat_road.id,
+            'title': 'Road sinkhole issue',
+            'description': 'Discrepant location test report.',
+            'latitude': 27.7120,
+            'longitude': 85.3240,
+            'manual_ward_id': self.ward2.id  # Mismatch!
+        }
+        res = self.client.post('/api/v1/grievances/submit/', payload)
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(res.data['requires_manual_review'])
+        self.assertIn("Location discrepancy", res.data['manual_review_reason'])
+
+        complaint = Complaint.objects.get(id=res.data['id'])
+        self.assertTrue(complaint.requires_manual_review)
+        self.assertEqual(complaint.detected_ward, self.ward1)
+        self.assertEqual(complaint.manual_ward, self.ward2)
+
+        # Also test GPS point falling completely outside municipality boundaries
+        out_payload = {
+            'category_id': self.cat_road.id,
+            'title': 'Far outside pin',
+            'description': 'Outside municipality boundary test.',
+            'latitude': 28.5000,
+            'longitude': 84.0000,
+        }
+        res_out = self.client.post('/api/v1/grievances/submit/', out_payload)
+        self.assertEqual(res_out.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(res_out.data['requires_manual_review'])
+        self.assertIn("outside municipality boundaries", res_out.data['manual_review_reason'])
+
+    # -------------------------------------------------------------
+    # Test 4: Duplicate detection links second similar complaint
+    # -------------------------------------------------------------
+    def test_04_duplicate_detection_links_second_complaint(self):
+        self.client.force_authenticate(user=self.citizen_user)
+
+        # 1. Primary Complaint
+        res1 = self.client.post('/api/v1/grievances/submit/', {
+            'category_id': self.cat_road.id,
+            'title': 'Water main break causing massive crater near police station',
+            'description': 'Severe broken water pipe causing huge crater and road collapse near police station on Naxal main road.',
+            'latitude': 27.7120,
+            'longitude': 85.3240,
+            'manual_ward_id': self.ward1.id
+        })
+        self.assertEqual(res1.status_code, status.HTTP_201_CREATED)
+        self.assertFalse(res1.data['is_duplicate'])
+        primary_token = res1.data['token']
+
+        # 2. Second Citizen submits similar complaint in same ward & category
+        citizen2_user = User.objects.create_user(username='citizen2', password='Pass', phone='+9779822222222', role=User.Role.CITIZEN)
+        Citizen.objects.create(user=citizen2_user, phone='+9779822222222', full_name='Second Citizen')
+        self.client.force_authenticate(user=citizen2_user)
+
+        res2 = self.client.post('/api/v1/grievances/submit/', {
+            'category_id': self.cat_road.id,
+            'title': 'Crater and broken pipe near police post',
+            'description': 'Severe broken water pipe causing huge crater and road collapse near police station on Naxal main road.',
+            'latitude': 27.7125,
+            'longitude': 85.3245,
+            'manual_ward_id': self.ward1.id
+        })
+        self.assertEqual(res2.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(res2.data['is_duplicate'])
+        self.assertEqual(res2.data['primary_token'], primary_token)
+
+        c2 = Complaint.objects.get(id=res2.data['id'])
+        self.assertTrue(c2.is_duplicate)
+        self.assertEqual(c2.duplicate_link.primary_complaint.token, primary_token)
+
+    # -------------------------------------------------------------
+    # Test 5: Reassignment gives fresh SLA window
+    # -------------------------------------------------------------
+    def test_05_reassignment_gives_fresh_sla_window(self):
+        c = Complaint.objects.create(
+            token=Complaint.generate_token(),
+            citizen=self.citizen,
+            category=self.cat_road,
+            department=self.dept_roads,
+            title='Pipeline rupture under road',
+            description='Water leaking under asphalt.',
+            status=Complaint.Status.ASSIGNED,
+            assigned_at=timezone.now() - timedelta(days=2),
+            resolution_deadline=timezone.now() - timedelta(hours=5),  # already expired
+            is_resolution_breached=True
+        )
+
+        self.client.force_authenticate(user=self.admin)
+        reassign_res = self.client.post(f'/api/v1/grievances/{c.id}/reassign/', {
+            'to_department_id': self.dept_water.id,
+            'reason': 'Pipeline fault belongs under jurisdiction of Water Supply Department.'
+        })
+        self.assertEqual(reassign_res.status_code, status.HTTP_200_OK)
+
+        c.refresh_from_db()
+        self.assertEqual(c.department, self.dept_water)
+        self.assertFalse(c.is_resolution_breached)
+        # Fresh SLA window is now in the future!
+        self.assertGreater(c.resolution_deadline, timezone.now())
+        self.assertTrue(ReassignmentLog.objects.filter(complaint=c, to_department=self.dept_water).exists())
+
+    # -------------------------------------------------------------
+    # Test 6: Escalation sweep runs without error
+    # -------------------------------------------------------------
+    def test_06_escalation_sweep_runs_without_error(self):
+        # Create an overdue complaint
+        Complaint.objects.create(
+            token=Complaint.generate_token(),
+            citizen=self.citizen,
+            category=self.cat_road,
+            department=self.dept_roads,
+            title='Overdue street issue',
+            description='Test resolution SLA breach.',
+            status=Complaint.Status.ASSIGNED,
+            assigned_at=timezone.now() - timedelta(days=5),
+            resolution_deadline=timezone.now() - timedelta(days=1),
+            dept_notified_at=timezone.now() - timedelta(days=5),
+            reply_deadline=timezone.now() - timedelta(days=3),
+            is_resolution_breached=False
+        )
+
+        result = hourly_sla_sweep_task()
+        self.assertIn('resolution_breaches', result)
+        self.assertGreaterEqual(result['resolution_breaches'], 1)
+        self.assertTrue(EscalationLog.objects.filter(escalation_type=EscalationLog.Type.RESOLUTION_BREACH).exists())
+
+    # -------------------------------------------------------------
+    # Test 7: WhatsApp fails -> SMS fallback actually fires and logs
+    # -------------------------------------------------------------
+    def test_07_whatsapp_fails_sms_fallback_fires_and_logs(self):
+        from notifications.tasks import send_notification_task
+
+        # Force WhatsApp mock to report failure, but SMS to succeed
+        with override_settings(MOCK_WHATSAPP_SUCCESS=False, MOCK_SMS_SUCCESS=True):
+            res = send_notification_task(
+                recipient='+9779812345678',
+                message_type='TEST_FALLBACK_CHECK',
+                content='Testing automatic fallback when WhatsApp service fails.'
+            )
+            self.assertEqual(res['status'], 'FALLBACK_SENT')
+            self.assertEqual(res['channel'], 'SMS')
+
+            # Verify recorded NotificationLog
+            log = NotificationLog.objects.get(id=res['log_id'])
+            self.assertEqual(log.status, NotificationLog.Status.FALLBACK_SENT)
+            self.assertTrue(log.fallback_used)
+            self.assertEqual(log.fallback_channel, 'SMS')
+            self.assertIn("WhatsApp failed", log.error_message)
+
+    # -------------------------------------------------------------
+    # Test 8: Department phone number change requires confirmation
+    # -------------------------------------------------------------
+    def test_08_department_phone_change_requires_confirmation(self):
+        self.client.force_authenticate(user=self.admin)
+        new_phone = '+9779849998888'
+
+        # 1. Request phone change
+        req_res = self.client.post(f'/api/v1/departments/{self.dept_roads.id}/request-phone-change/', {
+            'new_phone': new_phone
+        })
+        self.assertEqual(req_res.status_code, status.HTTP_200_OK)
+
+        self.dept_roads.refresh_from_db()
+        # Head phone MUST NOT change yet!
+        self.assertEqual(self.dept_roads.head_phone, '+9779841111111')
+        self.assertEqual(self.dept_roads.pending_phone, new_phone)
+
+        # Audit history created with status PENDING
+        history = DepartmentContactHistory.objects.filter(department=self.dept_roads, new_phone=new_phone).first()
+        self.assertIsNotNone(history)
+        self.assertEqual(history.status, DepartmentContactHistory.Status.PENDING)
+
+        # 2. Confirm phone change using OTP code
+        otp = OTPRequest.objects.filter(phone=new_phone, purpose=OTPRequest.Purpose.DEPT_PHONE_CONFIRM).first()
+        self.assertIsNotNone(otp)
+
+        conf_res = self.client.post(f'/api/v1/departments/{self.dept_roads.id}/confirm-phone-change/', {
+            'code': otp.code
+        })
+        self.assertEqual(conf_res.status_code, status.HTTP_200_OK)
+
+        self.dept_roads.refresh_from_db()
+        # Head phone is now updated, pending_phone is cleared!
+        self.assertEqual(self.dept_roads.head_phone, new_phone)
+        self.assertIsNone(self.dept_roads.pending_phone)
+
+        history.refresh_from_db()
+        self.assertEqual(history.status, DepartmentContactHistory.Status.CONFIRMED)
+        self.assertIsNotNone(history.confirmed_at)
+
+    # -------------------------------------------------------------
+    # Test 9: Reopen resolved complaint within window vs past window
+    # -------------------------------------------------------------
+    def test_09_complaint_reopen_within_and_past_window(self):
+        # 1. Complaint resolved yesterday (within 7-day window)
+        c_recent = Complaint.objects.create(
+            token=Complaint.generate_token(),
+            citizen=self.citizen,
+            category=self.cat_road,
+            department=self.dept_roads,
+            title='Fix pothole',
+            description='Test recent resolved complaint',
+            status=Complaint.Status.RESOLVED,
+            resolved_at=timezone.now() - timedelta(days=1)
+        )
+
+        res_ok = self.client.post(f'/api/v1/grievances/{c_recent.token}/reopen/', {
+            'reason': 'Pothole caved in again after rainfall.'
+        })
+        self.assertEqual(res_ok.status_code, status.HTTP_200_OK)
+        c_recent.refresh_from_db()
+        self.assertEqual(c_recent.status, Complaint.Status.UNDER_REVIEW)
+        self.assertEqual(c_recent.reopen_count, 1)
+
+        # 2. Complaint resolved 15 days ago (past 7-day window)
+        c_expired = Complaint.objects.create(
+            token=Complaint.generate_token(),
+            citizen=self.citizen,
+            category=self.cat_road,
+            department=self.dept_roads,
+            title='Old road repair',
+            description='Test expired resolved complaint',
+            status=Complaint.Status.RESOLVED,
+            resolved_at=timezone.now() - timedelta(days=15)
+        )
+
+        res_fail = self.client.post(f'/api/v1/grievances/{c_expired.token}/reopen/', {
+            'reason': 'Trying to reopen past window.'
+        })
+        self.assertEqual(res_fail.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("Reopen window has expired", res_fail.data['error'])
+
