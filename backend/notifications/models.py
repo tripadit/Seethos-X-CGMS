@@ -32,6 +32,13 @@ class NotificationLog(models.Model):
     )
     fallback_used = models.BooleanField(default=False)
     fallback_channel = models.CharField(max_length=30, blank=True, null=True)
+    whatsapp_message_id = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True,
+        db_index=True,
+        help_text="Meta WhatsApp Cloud API message ID (wamid) upon successful dispatch."
+    )
     error_message = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

@@ -140,32 +140,95 @@ class WhatsAppWebhookView(views.APIView):
                         unmatched_count += 1
                         continue
 
-                    # Department matched! Find relevant grievance
+                    # Department matched! Find relevant grievance using three-tier priority:
+                    # 1. Native Meta context.id (swipe-to-reply wamid match)
+                    # 2. Explicit CGMS token parsing in message text
+                    # 3. Last-resort heuristic (single open complaint per department) with warning
                     complaint = None
-                    token_match = re.search(r'CGMS-\d{4}-[A-Z0-9]{6}', raw_text)
-                    if token_match:
-                        complaint = Complaint.objects.filter(token=token_match.group(0), department=dept).first()
+                    match_method = None
 
+                    # -------------------------------------------------------------
+                    # Priority 1: Exact Match via Meta Native Swipe-to-Reply Context ID
+                    # -------------------------------------------------------------
+                    context_obj = msg.get('context') or {}
+                    context_id = str(context_obj.get('id', '')).strip()
+
+                    if context_id:
+                        # 1a. Direct match against stored department_notification_wamid on Complaint
+                        complaint = Complaint.objects.filter(
+                            department_notification_wamid=context_id,
+                            department=dept
+                        ).first()
+
+                        # 1b. Match against any historical notification wamid for this complaint & department
+                        if not complaint:
+                            complaint = Complaint.objects.filter(
+                                notifications__whatsapp_message_id=context_id,
+                                department=dept
+                            ).first()
+
+                        if complaint:
+                            match_method = 'CONTEXT_ID'
+                            logger.info(
+                                f"[WhatsApp Webhook] Matched complaint {complaint.token} via native context.id "
+                                f"'{context_id}' (Department: {dept.name})."
+                            )
+                        else:
+                            logger.info(
+                                f"[WhatsApp Webhook] context.id '{context_id}' provided but did not match "
+                                f"any stored wamid for {dept.name}. Falling back to token parsing."
+                            )
+
+                    # -------------------------------------------------------------
+                    # Priority 2: Fallback to Explicit Token in Message Text
+                    # -------------------------------------------------------------
                     if not complaint:
-                        # Open grievance awaiting first reply
+                        token_match = re.search(r'CGMS-\d{4}-[A-Z0-9]{6}', raw_text)
+                        if token_match:
+                            found_token = token_match.group(0)
+                            complaint = Complaint.objects.filter(token=found_token, department=dept).first()
+                            if complaint:
+                                match_method = 'TOKEN_IN_TEXT'
+                                logger.info(
+                                    f"[WhatsApp Webhook] Matched complaint {complaint.token} via explicit token "
+                                    f"in text (Department: {dept.name})."
+                                )
+                            else:
+                                logger.info(
+                                    f"[WhatsApp Webhook] Token '{found_token}' found in text but does not belong "
+                                    f"to department '{dept.name}'."
+                                )
+
+                    # -------------------------------------------------------------
+                    # Priority 3: Last-Resort Heuristic (Single Open Complaint per Dept)
+                    # -------------------------------------------------------------
+                    if not complaint:
+                        logger.warning(
+                            f"[WhatsApp Webhook] [LAST-RESORT HEURISTIC USED] Neither valid context.id nor explicit token "
+                            f"matched for sender '{sender_raw}' (Department: '{dept.name}'). Relying on single open complaint "
+                            f"heuristic, which may be ambiguous if multiple grievances exist."
+                        )
+                        match_method = 'LAST_RESORT_HEURISTIC'
+
+                        # 3a. Open grievance awaiting first reply
                         complaint = Complaint.objects.filter(
                             department=dept,
                             status__in=[Complaint.Status.ASSIGNED, Complaint.Status.IN_PROGRESS, Complaint.Status.UNDER_REVIEW],
                             dept_replied_at__isnull=True
                         ).order_by('-assigned_at').first()
 
-                    if not complaint:
-                        # Active grievance in progress or under review
-                        complaint = Complaint.objects.filter(
-                            department=dept,
-                            status__in=[Complaint.Status.ASSIGNED, Complaint.Status.IN_PROGRESS, Complaint.Status.UNDER_REVIEW]
-                        ).order_by('-assigned_at').first()
+                        # 3b. Active grievance in progress or under review
+                        if not complaint:
+                            complaint = Complaint.objects.filter(
+                                department=dept,
+                                status__in=[Complaint.Status.ASSIGNED, Complaint.Status.IN_PROGRESS, Complaint.Status.UNDER_REVIEW]
+                            ).order_by('-assigned_at').first()
 
-                    if not complaint:
-                        # Most recent non-closed complaint
-                        complaint = Complaint.objects.filter(
-                            department=dept
-                        ).exclude(status=Complaint.Status.CLOSED).order_by('-created_at').first()
+                        # 3c. Most recent non-closed complaint
+                        if not complaint:
+                            complaint = Complaint.objects.filter(
+                                department=dept
+                            ).exclude(status=Complaint.Status.CLOSED).order_by('-created_at').first()
 
                     if not complaint:
                         logger.warning(

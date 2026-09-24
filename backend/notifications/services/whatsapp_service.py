@@ -1,5 +1,6 @@
 import re
 import time
+import uuid
 import logging
 import requests
 from typing import Optional, Dict, Any, List
@@ -80,7 +81,7 @@ def get_meta_template_definitions() -> List[Dict[str, Any]]:
                         "Ward: {{3}}\n"
                         "Issue: {{4}}\n"
                         "Department Reply SLA: {{5}} hours\n\n"
-                        "Please reply directly to this WhatsApp message with on-site progress or log in to the staff dashboard."
+                        "Reply directly to this message to respond with on-site progress or log in to the staff dashboard."
                     ),
                     "example": {
                         "body_text": [
@@ -90,7 +91,7 @@ def get_meta_template_definitions() -> List[Dict[str, Any]]:
                 },
                 {
                     "type": "FOOTER",
-                    "text": "Reply directly to this chat with your official update."
+                    "text": "Reply directly to this message to respond."
                 }
             ]
         },
@@ -110,7 +111,8 @@ def get_meta_template_definitions() -> List[Dict[str, Any]]:
                         "Reminder for {{1}}:\n"
                         "Grievance {{2}} requires an official department reply.\n"
                         "Remaining SLA deadline: {{3}} hours.\n\n"
-                        "Unanswered grievances will be automatically escalated to the Super Admin."
+                        "Unanswered grievances will be automatically escalated to the Super Admin.\n\n"
+                        "Reply directly to this message to respond."
                     ),
                     "example": {
                         "body_text": [
@@ -120,7 +122,7 @@ def get_meta_template_definitions() -> List[Dict[str, Any]]:
                 },
                 {
                     "type": "FOOTER",
-                    "text": "Reply to this chat to record your departmental update."
+                    "text": "Reply directly to this message to respond."
                 }
             ]
         },
@@ -336,10 +338,12 @@ def send_whatsapp_message(
     # Fallback to mock mode if explicitly requested or if credentials are empty
     if use_mock or not access_token or not phone_number_id:
         if getattr(settings, 'MOCK_WHATSAPP_SUCCESS', True):
-            logger.info(f"[WhatsApp Mock Success] Dispatched message to {recipient}")
+            mock_wamid = f"wamid.mock.{uuid.uuid4().hex[:16]}"
+            logger.info(f"[WhatsApp Mock Success] Dispatched message to {recipient} (ID: {mock_wamid})")
             return {
                 'success': True,
                 'channel': 'WHATSAPP',
+                'message_id': mock_wamid,
                 'mock': True,
                 'error': None
             }

@@ -350,6 +350,237 @@ class WhatsAppIntegrationTests(TestCase):
         # No reply created for our complaint
         self.assertFalse(DepartmentReplyLog.objects.filter(raw_text="Spam or wrong number").exists())
 
+    # -------------------------------------------------------------
+    # 9. Inbound Webhook: Swipe-to-reply matching via context.id (Multiple Open Complaints)
+    # -------------------------------------------------------------
+    @override_settings(WHATSAPP_APP_SECRET='test_meta_app_secret_999')
+    def test_09_webhook_reply_matching_via_context_id_with_multiple_open_complaints(self):
+        url = '/api/v1/notifications/whatsapp/webhook/'
+
+        # Setup: Department has TWO open complaints simultaneously
+        complaint_1 = self.complaint
+        complaint_1.department_notification_wamid = "wamid.OUTBOUND_DEPT_001"
+        complaint_1.save(update_fields=['department_notification_wamid'])
+
+        complaint_2 = Complaint.objects.create(
+            token='CGMS-2026-TEST02',
+            citizen=self.citizen,
+            category=self.category,
+            department=self.dept,
+            detected_ward=self.ward,
+            title='Second open pothole on Lazimpat Road',
+            description='Another road issue assigned to same department.',
+            status=Complaint.Status.ASSIGNED,
+            assigned_at=timezone.now(),
+            department_notification_wamid="wamid.OUTBOUND_DEPT_002"
+        )
+
+        # Department head replies using Meta swipe-to-reply gesture pointing to Complaint 1's wamid
+        # Notice: Message body does NOT contain any token!
+        reply_payload_1 = {
+            "object": "whatsapp_business_account",
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "messaging_product": "whatsapp",
+                                "messages": [
+                                    {
+                                        "from": "9779841111111",
+                                        "id": "wamid.INBOUND_REPLY_1",
+                                        "timestamp": "1727083300",
+                                        "text": {"body": "Work scheduled for tomorrow morning by Ward 1 crew."},
+                                        "type": "text",
+                                        "context": {
+                                            "from": "10987654321",
+                                            "id": "wamid.OUTBOUND_DEPT_001"
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+        body_bytes_1 = json.dumps(reply_payload_1).encode('utf-8')
+        sig_1 = 'sha256=' + hmac.new(b'test_meta_app_secret_999', body_bytes_1, hashlib.sha256).hexdigest()
+
+        resp_1 = self.client.post(url, data=body_bytes_1, content_type='application/json', HTTP_X_HUB_SIGNATURE_256=sig_1)
+        self.assertEqual(resp_1.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp_1.data['processed_replies'], 1)
+
+        # Verify Complaint 1 received the reply (exact context.id match), while Complaint 2 was untouched
+        reply_1 = DepartmentReplyLog.objects.filter(complaint=complaint_1).first()
+        self.assertIsNotNone(reply_1)
+        self.assertEqual(reply_1.raw_text, "Work scheduled for tomorrow morning by Ward 1 crew.")
+        complaint_1.refresh_from_db()
+        complaint_2.refresh_from_db()
+        self.assertIsNotNone(complaint_1.dept_replied_at)
+        self.assertIsNone(complaint_2.dept_replied_at)
+
+        # Now reply to Complaint 2 using its specific context.id
+        reply_payload_2 = {
+            "object": "whatsapp_business_account",
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "messaging_product": "whatsapp",
+                                "messages": [
+                                    {
+                                        "from": "9779841111111",
+                                        "id": "wamid.INBOUND_REPLY_2",
+                                        "timestamp": "1727083400",
+                                        "text": {"body": "Patchwork asphalt rolled on site."},
+                                        "type": "text",
+                                        "context": {
+                                            "from": "10987654321",
+                                            "id": "wamid.OUTBOUND_DEPT_002"
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+        body_bytes_2 = json.dumps(reply_payload_2).encode('utf-8')
+        sig_2 = 'sha256=' + hmac.new(b'test_meta_app_secret_999', body_bytes_2, hashlib.sha256).hexdigest()
+
+        resp_2 = self.client.post(url, data=body_bytes_2, content_type='application/json', HTTP_X_HUB_SIGNATURE_256=sig_2)
+        self.assertEqual(resp_2.status_code, status.HTTP_200_OK)
+
+        reply_2 = DepartmentReplyLog.objects.filter(complaint=complaint_2).first()
+        self.assertIsNotNone(reply_2)
+        self.assertEqual(reply_2.raw_text, "Patchwork asphalt rolled on site.")
+        complaint_2.refresh_from_db()
+        self.assertIsNotNone(complaint_2.dept_replied_at)
+
+    # -------------------------------------------------------------
+    # 10. Inbound Webhook: Fallback to token-in-text when context.id is missing or unmatched
+    # -------------------------------------------------------------
+    @override_settings(WHATSAPP_APP_SECRET='test_meta_app_secret_999')
+    def test_10_webhook_reply_matching_fallback_to_token_in_text(self):
+        url = '/api/v1/notifications/whatsapp/webhook/'
+
+        # Setup: Two open complaints for department
+        complaint_target = Complaint.objects.create(
+            token='CGMS-2026-TGT999',
+            citizen=self.citizen,
+            category=self.category,
+            department=self.dept,
+            detected_ward=self.ward,
+            title='Water pipe issue',
+            description='Pipe leaking.',
+            status=Complaint.Status.ASSIGNED,
+            assigned_at=timezone.now()
+        )
+
+        # Sender types fresh text (no context swipe), but includes the token in text
+        payload = {
+            "object": "whatsapp_business_account",
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "messaging_product": "whatsapp",
+                                "messages": [
+                                    {
+                                        "from": "9779841111111",
+                                        "id": "wamid.INBOUND_NO_CTX",
+                                        "timestamp": "1727083500",
+                                        "text": {"body": "Regarding ticket CGMS-2026-TGT999, repair team is on scene."},
+                                        "type": "text"
+                                        # No context object provided
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+        body_bytes = json.dumps(payload).encode('utf-8')
+        sig = 'sha256=' + hmac.new(b'test_meta_app_secret_999', body_bytes, hashlib.sha256).hexdigest()
+
+        resp = self.client.post(url, data=body_bytes, content_type='application/json', HTTP_X_HUB_SIGNATURE_256=sig)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+
+        reply = DepartmentReplyLog.objects.filter(complaint=complaint_target).first()
+        self.assertIsNotNone(reply)
+        self.assertEqual(reply.raw_text, "Regarding ticket CGMS-2026-TGT999, repair team is on scene.")
+
+    # -------------------------------------------------------------
+    # 11. Inbound Webhook: Last-resort heuristic fallback logs warning
+    # -------------------------------------------------------------
+    @override_settings(WHATSAPP_APP_SECRET='test_meta_app_secret_999')
+    def test_11_webhook_reply_matching_last_resort_heuristic_logs_warning(self):
+        url = '/api/v1/notifications/whatsapp/webhook/'
+
+        # Payload has NO context and NO token in text
+        payload = {
+            "object": "whatsapp_business_account",
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "messaging_product": "whatsapp",
+                                "messages": [
+                                    {
+                                        "from": "9779841111111",
+                                        "id": "wamid.INBOUND_HEURISTIC",
+                                        "timestamp": "1727083600",
+                                        "text": {"body": "Work completed successfully by road maintenance team."},
+                                        "type": "text"
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+        body_bytes = json.dumps(payload).encode('utf-8')
+        sig = 'sha256=' + hmac.new(b'test_meta_app_secret_999', body_bytes, hashlib.sha256).hexdigest()
+
+        with self.assertLogs('notifications.views', level='WARNING') as cm:
+            resp = self.client.post(url, data=body_bytes, content_type='application/json', HTTP_X_HUB_SIGNATURE_256=sig)
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+
+        # Confirm warning was logged regarding last-resort heuristic
+        warning_found = any('LAST-RESORT HEURISTIC USED' in msg for msg in cm.output)
+        self.assertTrue(warning_found, f"Expected LAST-RESORT warning in logs: {cm.output}")
+
+    # -------------------------------------------------------------
+    # 12. Outbound department notification stores wamid on Complaint & NotificationLog
+    # -------------------------------------------------------------
+    def test_12_outbound_department_notification_stores_wamid(self):
+        res = send_notification_task(
+            recipient='+9779841111111',
+            message_type='DEPT_NEW_ASSIGNMENT',
+            content='New assignment notice for dept',
+            complaint_id=self.complaint.id
+        )
+
+        self.assertEqual(res['status'], 'SENT')
+        self.assertIn('message_id', res)
+        self.assertTrue(res['message_id'].startswith('wamid.'))
+
+        # Check Complaint updated
+        self.complaint.refresh_from_db()
+        self.assertEqual(self.complaint.department_notification_wamid, res['message_id'])
+
+        # Check NotificationLog updated
+        log = NotificationLog.objects.get(id=res['log_id'])
+        self.assertEqual(log.whatsapp_message_id, res['message_id'])
+
+
 
 class SparrowSMSIntegrationTests(TestCase):
     def setUp(self):

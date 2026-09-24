@@ -9,5 +9,6 @@ class NotificationLogSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'complaint', 'complaint_token', 'recipient', 'channel_attempted',
             'message_type', 'content', 'status', 'fallback_used',
-            'fallback_channel', 'error_message', 'created_at'
+            'fallback_channel', 'whatsapp_message_id', 'error_message', 'created_at'
         ]
+

@@ -81,6 +81,7 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
     )
 
     if wa_result['success']:
+        msg_id = wa_result.get('message_id')
         log = NotificationLog.objects.create(
             complaint=complaint,
             recipient=recipient,
@@ -88,10 +89,27 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
             message_type=message_type,
             content=content,
             status=NotificationLog.Status.SENT,
-            fallback_used=False
+            fallback_used=False,
+            whatsapp_message_id=msg_id
         )
-        logger.info(f"[Notification Dispatched] Log #{log.id} via WhatsApp to {recipient}")
-        return {'status': 'SENT', 'channel': 'WHATSAPP', 'log_id': log.id}
+
+        # Store outbound message ID against complaint for native swipe-to-reply matching
+        if complaint and msg_id:
+            is_dept_msg = (
+                message_type in ['DEPT_NEW_ASSIGNMENT', 'DEPT_REPLY_REMINDER', 'COMPLAINT_REOPENED_DEPT'] or
+                'DEPT' in message_type or
+                (complaint.department and (
+                    recipient == getattr(complaint.department, 'head_phone', None) or
+                    recipient == getattr(complaint.department, 'effective_phone', None)
+                ))
+            )
+            if is_dept_msg:
+                complaint.department_notification_wamid = msg_id
+                complaint.save(update_fields=['department_notification_wamid'])
+                logger.info(f"[Outbound WAMID Stored] Complaint {complaint.token} linked to wamid: {msg_id}")
+
+        logger.info(f"[Notification Dispatched] Log #{log.id} via WhatsApp to {recipient} (WAMID: {msg_id})")
+        return {'status': 'SENT', 'channel': 'WHATSAPP', 'log_id': log.id, 'message_id': msg_id}
 
     # Step 3: WhatsApp failed -> Attempt Sparrow SMS Fallback
     logger.warning(f"[WhatsApp Failed] Triggering Sparrow SMS fallback for {recipient}. Reason: {wa_result.get('error')}")

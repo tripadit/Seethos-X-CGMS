@@ -115,6 +115,13 @@ class Complaint(models.Model):
     reply_reminder_count = models.PositiveIntegerField(default=0)
     last_reply_reminder_at = models.DateTimeField(null=True, blank=True)
     is_reply_breached = models.BooleanField(default=False)
+    department_notification_wamid = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True,
+        db_index=True,
+        help_text="Meta WhatsApp message ID (wamid) dispatched to department head for native swipe-to-reply matching."
+    )
 
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)

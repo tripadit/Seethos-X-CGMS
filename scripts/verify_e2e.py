@@ -414,13 +414,67 @@ def verify_all():
     assert unreg_res.json()["unmatched_senders"] == 1
     print("SUCCESS: Webhook gracefully dropped unmatched phone sender without error.")
 
+    # 2b. Native Meta Swipe-to-Reply Context.id Matching Verification
+    test_wamid = f"wamid.TEST_SWIPE_{run_id}"
+    Complaint.objects.filter(id=primary_id).update(department_notification_wamid=test_wamid)
+    swipe_payload = {
+        "object": "whatsapp_business_account",
+        "entry": [
+            {
+                "changes": [
+                    {
+                        "value": {
+                            "messaging_product": "whatsapp",
+                            "messages": [
+                                {
+                                    "from": "9779843333333",  # Energy Dept Head
+                                    "id": f"wamid.INBOUND_SWIPE_{run_id}",
+                                    "timestamp": str(int(time.time())),
+                                    "text": {
+                                        "body": "Repairs ongoing via native swipe-to-reply gesture."
+                                    },
+                                    "type": "text",
+                                    "context": {
+                                        "from": "10987654321",
+                                        "id": test_wamid
+                                    }
+                                }
+                            ]
+                        },
+                        "field": "messages"
+                    }
+                ]
+            }
+        ]
+    }
+    swipe_body = json.dumps(swipe_payload).encode('utf-8')
+    swipe_sig = "sha256=" + hmac.new(app_secret.encode('utf-8'), swipe_body, hashlib.sha256).hexdigest()
+    swipe_res = requests.post(
+        f"{BASE_URL}/notifications/whatsapp/webhook/",
+        data=swipe_body,
+        headers={"Content-Type": "application/json", "X-Hub-Signature-256": swipe_sig}
+    )
+    assert swipe_res.status_code == 200
+    assert swipe_res.json()["processed_replies"] >= 1
+    from grievances.models import DepartmentReplyLog
+    swipe_reply = DepartmentReplyLog.objects.filter(
+        complaint_id=primary_id,
+        raw_text="Repairs ongoing via native swipe-to-reply gesture."
+    ).first()
+    assert swipe_reply is not None, "Expected reply to be matched to complaint via context.id"
+    print("SUCCESS: Webhook matched reply unambiguously via native swipe-to-reply context.id.")
+
     # 3. WhatsApp Template Definitions Schema Check
     templates_res = requests.get(f"{BASE_URL}/notifications/whatsapp/templates/", headers=admin_headers)
     assert templates_res.status_code == 200
     template_list = templates_res.json()["templates"]
     print(f"Total Meta template schemas configured: {len(template_list)}")
     assert len(template_list) == 4
-    print("SUCCESS: Meta template definitions endpoint verified.")
+    # Confirm swipe-to-reply wording present in department notification template
+    dept_tpl = next(t for t in template_list if t["name"] == "cgms_dept_notification")
+    footer_text = next(c["text"] for c in dept_tpl["components"] if c["type"] == "FOOTER")
+    assert "Reply directly to this message to respond." in footer_text
+    print("SUCCESS: Meta template definitions verified with swipe-to-reply prompt.")
 
     # ------------------------------------------------------------------
     # Step 14: Sparrow SMS Gateway Integration & Super Admin Credits Check
