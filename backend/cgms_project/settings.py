@@ -232,9 +232,13 @@ OTP_REQUEST_RATE_LIMIT = os.environ.get('OTP_REQUEST_RATE_LIMIT', '5/h')
 OTP_VERIFY_RATE_LIMIT = os.environ.get('OTP_VERIFY_RATE_LIMIT', '5/15m')
 
 # Ward boundaries placeholder indicator
-WARDS_ARE_PLACEHOLDER = os.environ.get('WARDS_ARE_PLACEHOLDER', 'true').lower() in ('1', 'true', 'yes')
+WARDS_ARE_PLACEHOLDER = os.environ.get('WARDS_ARE_PLACEHOLDER', 'false').lower() in ('1', 'true', 'yes')
+
+# Public Tracking Base URL
+PUBLIC_TRACKING_BASE_URL = os.environ.get('PUBLIC_TRACKING_BASE_URL', 'http://localhost:5173')
 
 # Automated Backup Directory
 BACKUP_DIR = BASE_DIR.parent / 'backups'
 BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+
 

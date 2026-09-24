@@ -139,6 +139,14 @@ class Complaint(models.Model):
         suffix = uuid.uuid4().hex[:6].upper()
         return f"CGMS-{year}-{suffix}"
 
+    @property
+    def latitude(self):
+        return self.location.y if self.location else None
+
+    @property
+    def longitude(self):
+        return self.location.x if self.location else None
+
     def can_reopen(self) -> bool:
         if self.status != self.Status.RESOLVED:
             return False
@@ -242,12 +250,6 @@ class EscalationLog(models.Model):
 
 
 class DepartmentReplyLog(models.Model):
-    class AIStatus(models.TextChoices):
-        PENDING = 'PENDING', 'Pending AI Processing'
-        COMPLETED = 'COMPLETED', 'Completed'
-        FAILED = 'FAILED', 'Failed'
-        FALLBACK_USED = 'FALLBACK_USED', 'Fallback Used'
-
     complaint = models.ForeignKey(
         Complaint,
         on_delete=models.CASCADE,
@@ -263,16 +265,48 @@ class DepartmentReplyLog(models.Model):
         null=True
     )
     raw_text = models.TextField()
-    simplified_text = models.TextField(blank=True)
-    ai_processing_status = models.CharField(
-        max_length=30,
-        choices=AIStatus.choices,
-        default=AIStatus.PENDING
-    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ['created_at']
 
+    @property
+    def text(self):
+        return self.raw_text
+
     def __str__(self):
-        return f"Reply on {self.complaint.token} by {self.author} ({self.ai_processing_status})"
+        return f"Reply on {self.complaint.token} by {self.author}"
+
+
+class OutboundWhatsAppMessage(models.Model):
+    class MessageType(models.TextChoices):
+        ASSIGNMENT = 'ASSIGNMENT', 'Department Assignment'
+        REMINDER = 'REMINDER', 'SLA Reminder'
+        REOPEN = 'REOPEN', 'Complaint Reopened'
+        STATUS_UPDATE = 'STATUS_UPDATE', 'Citizen Status Update'
+        CLARIFICATION = 'CLARIFICATION', 'Clarification Request'
+        GENERAL = 'GENERAL', 'General Notification'
+
+    complaint = models.ForeignKey(
+        Complaint,
+        on_delete=models.CASCADE,
+        related_name='outbound_whatsapp_messages',
+        null=True,
+        blank=True
+    )
+    wamid = models.CharField(max_length=255, unique=True, db_index=True)
+    message_type = models.CharField(
+        max_length=50,
+        choices=MessageType.choices,
+        default=MessageType.ASSIGNMENT
+    )
+    recipient = models.CharField(max_length=30)
+    content = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"WhatsApp {self.wamid} [{self.message_type}] -> {self.recipient}"
+

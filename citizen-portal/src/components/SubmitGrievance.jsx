@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import apiClient from '../api';
 import { useI18n } from '../i18n';
+import GrievanceMap from './GrievanceMap';
 import {
   MapPin,
   Upload,
@@ -27,6 +28,7 @@ export default function SubmitGrievance({ onNavigateToTrack, citizen, onOpenAuth
   const [latitude, setLatitude] = useState('');
   const [longitude, setLongitude] = useState('');
   const [manualWardId, setManualWardId] = useState('');
+  const [isLocationInside, setIsLocationInside] = useState(true);
   const [imageFile, setImageFile] = useState(null);
   const [voiceFile, setVoiceFile] = useState(null);
 
@@ -54,21 +56,17 @@ export default function SubmitGrievance({ onNavigateToTrack, citizen, onOpenAuth
     fetchMasterdata();
   }, []);
 
-  const handleUseDeviceLocation = () => {
-    if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser.');
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLatitude(pos.coords.latitude.toFixed(6));
-        setLongitude(pos.coords.longitude.toFixed(6));
-      },
-      (err) => {
-        alert('Could not retrieve GPS coordinates. Please select your ward manually or grant location permission.');
+  const handleLocationSelect = useCallback(({ latitude, longitude, detectedWard, isInside }) => {
+    setLatitude(latitude);
+    setLongitude(longitude);
+    setIsLocationInside(isInside);
+    if (detectedWard && wards.length > 0) {
+      const matchingWard = wards.find(w => w.number === detectedWard);
+      if (matchingWard) {
+        setManualWardId(matchingWard.id);
       }
-    );
-  };
+    }
+  }, [wards]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -81,6 +79,11 @@ export default function SubmitGrievance({ onNavigateToTrack, citizen, onOpenAuth
 
     if (!categoryId || !title.trim() || !description.trim()) {
       setError('Please provide a category, title, and detailed description.');
+      return;
+    }
+
+    if (!isLocationInside) {
+      setError('The selected location is outside Budhanilkantha Municipality. Grievances can only be registered within Budhanilkantha municipal boundaries. / छनोट गरिएको स्थान बूढानीलकण्ठ नगरपालिका बाहिर छ।');
       return;
     }
 
@@ -306,71 +309,22 @@ export default function SubmitGrievance({ onNavigateToTrack, citizen, onOpenAuth
           />
         </div>
 
-        {/* Location Section */}
-        <div className="border-t border-slate-200 pt-5">
-          <div className="flex items-center justify-between mb-3">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">{t('loc_heading')}</h3>
-              <p className="text-xs text-slate-500">{t('loc_desc')}</p>
-            </div>
-            <button
-              type="button"
-              onClick={handleUseDeviceLocation}
-              className="flex items-center space-x-1.5 text-xs px-3 py-1.5 bg-[#F1F5F9] hover:bg-[#E2E8F0] text-slate-800 font-medium rounded border border-slate-300 transition-colors"
-            >
-              <MapPin className="w-3.5 h-3.5 text-blue-700" />
-              <span>{t('gps_btn')}</span>
-            </button>
+        {/* Interactive Map Section */}
+        <div className="border-t border-slate-200 pt-5 space-y-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">{t('loc_heading')}</h3>
+            <p className="text-xs text-slate-500">
+              Drop a pin on the road map to identify the grievance location within Budhanilkantha Municipality. Ward boundaries and numbers are labelled.
+            </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                {t('lat_label')}
-              </label>
-              <input
-                type="number"
-                step="any"
-                value={latitude}
-                onChange={(e) => setLatitude(e.target.value)}
-                placeholder="27.712000"
-                className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded bg-slate-50/50"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                {t('lng_label')}
-              </label>
-              <input
-                type="number"
-                step="any"
-                value={longitude}
-                onChange={(e) => setLongitude(e.target.value)}
-                placeholder="85.324000"
-                className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded bg-slate-50/50"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                {t('manual_ward_label')}
-              </label>
-              <select
-                value={manualWardId}
-                onChange={(e) => setManualWardId(e.target.value)}
-                className="w-full px-3 py-1.5 text-xs border border-slate-300 rounded bg-white"
-              >
-                <option value="">{t('manual_ward_placeholder')}</option>
-                {wards.map((w) => (
-                  <option key={w.id} value={w.id}>
-                    Ward {w.number}: {w.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-          <p className="mt-2 text-xs text-slate-500 italic">
-            * PostGIS executes point-in-polygon verification against municipal ward boundaries. Discrepancies trigger manual review.
-          </p>
+          <GrievanceMap
+            interactive={true}
+            initialLat={latitude || null}
+            initialLng={longitude || null}
+            onLocationSelect={handleLocationSelect}
+            height="360px"
+          />
         </div>
 
         {/* Attachments Section */}
@@ -416,10 +370,14 @@ export default function SubmitGrievance({ onNavigateToTrack, citizen, onOpenAuth
         <div className="pt-2">
           <button
             type="submit"
-            disabled={submitting}
-            className="w-full py-3 px-6 bg-[#14273E] hover:bg-[#0E1E31] text-white text-sm font-semibold rounded shadow-sm transition-colors disabled:opacity-50"
+            disabled={submitting || !isLocationInside}
+            className={`w-full py-3 px-6 text-white text-sm font-semibold rounded shadow-sm transition-colors ${
+              !isLocationInside 
+                ? 'bg-red-700/60 cursor-not-allowed opacity-60' 
+                : 'bg-[#14273E] hover:bg-[#0E1E31] disabled:opacity-50'
+            }`}
           >
-            {submitting ? t('submitting') : t('submit_btn')}
+            {!isLocationInside ? 'Location Outside Budhanilkantha / नगरपालिका बाहिर' : (submitting ? t('submitting') : t('submit_btn'))}
           </button>
         </div>
       </form>

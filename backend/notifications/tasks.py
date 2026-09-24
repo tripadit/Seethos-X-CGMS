@@ -3,8 +3,7 @@ from celery import shared_task
 from django.utils import timezone
 from .models import NotificationLog
 from .services.whatsapp_service import send_whatsapp_message
-from .services.sms_email_service import send_sparrow_sms, send_sms_fallback
-from .services.ai_simplifier import simplify_department_reply
+from .services.sms_email_service import send_sparrow_sms, send_sms_fallback, calculate_sms_parts
 
 logger = logging.getLogger(__name__)
 
@@ -16,9 +15,9 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
     1. OTP messages (login & dept phone change) route directly through Sparrow SMS.
     2. Other messages attempt WhatsApp first.
     3. If WhatsApp reports failure, triggers Sparrow SMS fallback.
-    4. Logs every attempt, channel, status, and Sparrow response code into NotificationLog.
+    4. Logs every attempt, channel, status, sms_parts, and Sparrow response code into NotificationLog.
     """
-    from grievances.models import Complaint
+    from grievances.models import Complaint, OutboundWhatsAppMessage
     complaint = None
     if complaint_id:
         try:
@@ -34,6 +33,7 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
     ] or 'OTP' in message_type
 
     if is_otp:
+        sms_parts_count = calculate_sms_parts(content)
         sms_result = send_sparrow_sms(
             recipient=recipient,
             message_type=message_type,
@@ -48,10 +48,11 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
                 message_type=message_type,
                 content=content,
                 status=NotificationLog.Status.SENT,
-                fallback_used=False
+                fallback_used=False,
+                sms_parts=sms_parts_count
             )
-            logger.info(f"[OTP SMS Dispatched] Log #{log.id} via Sparrow SMS to {recipient}")
-            return {'status': 'SENT', 'channel': 'SMS', 'log_id': log.id}
+            logger.info(f"[OTP SMS Dispatched] Log #{log.id} via Sparrow SMS to {recipient} (parts: {sms_parts_count})")
+            return {'status': 'SENT', 'channel': 'SMS', 'log_id': log.id, 'sms_parts': sms_parts_count}
         else:
             log = NotificationLog.objects.create(
                 complaint=complaint,
@@ -61,6 +62,7 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
                 content=content,
                 status=NotificationLog.Status.FAILED,
                 fallback_used=False,
+                sms_parts=sms_parts_count,
                 error_message=sms_result.get('error', 'Sparrow SMS delivery failed')
             )
             logger.error(f"[OTP SMS Failed] Log #{log.id} for {recipient}: {sms_result.get('error')}")
@@ -69,7 +71,8 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
                 'channel': 'SMS',
                 'log_id': log.id,
                 'error': sms_result.get('error'),
-                'response_code': sms_result.get('response_code')
+                'response_code': sms_result.get('response_code'),
+                'sms_parts': sms_parts_count
             }
 
     # Step 2: Attempt WhatsApp for standard grievance lifecycle notifications
@@ -93,26 +96,25 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
             whatsapp_message_id=msg_id
         )
 
-        # Store outbound message ID against complaint for native swipe-to-reply matching
+        # Record every outbound WhatsApp message in OutboundWhatsAppMessage
         if complaint and msg_id:
-            is_dept_msg = (
-                message_type in ['DEPT_NEW_ASSIGNMENT', 'DEPT_REPLY_REMINDER', 'COMPLAINT_REOPENED_DEPT'] or
-                'DEPT' in message_type or
-                (complaint.department and (
-                    recipient == getattr(complaint.department, 'head_phone', None) or
-                    recipient == getattr(complaint.department, 'effective_phone', None)
-                ))
+            OutboundWhatsAppMessage.objects.create(
+                complaint=complaint,
+                wamid=msg_id,
+                message_type=message_type,
+                recipient=recipient,
+                content=content[:500]
             )
-            if is_dept_msg:
-                complaint.department_notification_wamid = msg_id
-                complaint.save(update_fields=['department_notification_wamid'])
-                logger.info(f"[Outbound WAMID Stored] Complaint {complaint.token} linked to wamid: {msg_id}")
+            complaint.department_notification_wamid = msg_id
+            complaint.save(update_fields=['department_notification_wamid'])
+            logger.info(f"[Outbound WAMID Stored] Complaint {complaint.token} linked to wamid: {msg_id}")
 
         logger.info(f"[Notification Dispatched] Log #{log.id} via WhatsApp to {recipient} (WAMID: {msg_id})")
         return {'status': 'SENT', 'channel': 'WHATSAPP', 'log_id': log.id, 'message_id': msg_id}
 
     # Step 3: WhatsApp failed -> Attempt Sparrow SMS Fallback
     logger.warning(f"[WhatsApp Failed] Triggering Sparrow SMS fallback for {recipient}. Reason: {wa_result.get('error')}")
+    sms_parts_count = calculate_sms_parts(content)
     sms_result = send_sparrow_sms(
         recipient=recipient,
         message_type=message_type,
@@ -130,10 +132,11 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
             status=NotificationLog.Status.FALLBACK_SENT,
             fallback_used=True,
             fallback_channel='SMS',
+            sms_parts=sms_parts_count,
             error_message=f"WhatsApp failed ({wa_result.get('error')}). Recovered via Sparrow SMS fallback."
         )
-        logger.info(f"[Fallback Notification Dispatched] Log #{log.id} via Sparrow SMS to {recipient}")
-        return {'status': 'FALLBACK_SENT', 'channel': 'SMS', 'log_id': log.id}
+        logger.info(f"[Fallback Notification Dispatched] Log #{log.id} via Sparrow SMS to {recipient} (parts: {sms_parts_count})")
+        return {'status': 'FALLBACK_SENT', 'channel': 'SMS', 'log_id': log.id, 'sms_parts': sms_parts_count}
     else:
         # Both channels failed - record full details and Sparrow response code
         err_msg = f"WhatsApp: {wa_result.get('error')} | SMS: {sms_result.get('error')}"
@@ -146,6 +149,7 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
             status=NotificationLog.Status.FAILED,
             fallback_used=True,
             fallback_channel='SMS',
+            sms_parts=sms_parts_count,
             error_message=err_msg
         )
         logger.error(f"[Notification All Channels Failed] Log #{log.id} for {recipient}: {err_msg}")
@@ -154,19 +158,16 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
             'channel': 'SMS',
             'log_id': log.id,
             'error': err_msg,
-            'response_code': sms_result.get('response_code')
+            'response_code': sms_result.get('response_code'),
+            'sms_parts': sms_parts_count
         }
 
 
-@shared_task(name='notifications.tasks.process_department_reply_task')
-def process_department_reply_task(reply_id: int):
+@shared_task(name='notifications.tasks.dispatch_department_reply_task')
+def dispatch_department_reply_task(reply_id: int):
     """
-    Celery task:
-    1. Simplifies department head's free-text reply using AI service with backoff.
-    2. Falls back to raw text if failed.
-    3. Saves simplified text to DepartmentReplyLog.
-    4. Notifies citizen asynchronously.
-    5. Also notifies citizens of linked duplicates.
+    Sends the department head's reply to the citizen EXACTLY as written.
+    No AI, no rewording, no trimming, no translation.
     """
     from grievances.models import DepartmentReplyLog, ComplaintLink
     try:
@@ -175,22 +176,13 @@ def process_department_reply_task(reply_id: int):
         logger.error(f"DepartmentReplyLog #{reply_id} not found.")
         return
 
-    category_name = reply.complaint.category.name if reply.complaint.category else ""
-    simplified_text, success = simplify_department_reply(reply.raw_text, category_name)
-
-    reply.simplified_text = simplified_text
-    reply.ai_processing_status = (
-        DepartmentReplyLog.AIStatus.COMPLETED if success 
-        else DepartmentReplyLog.AIStatus.FALLBACK_USED
-    )
-    reply.save(update_fields=['simplified_text', 'ai_processing_status'])
-
-    # Send citizen notification
     complaint = reply.complaint
     citizen_phone = complaint.citizen.phone
+    exact_text = reply.raw_text
+
+    # Citizen notification with exact text
     notification_msg = (
-        f"Update on your grievance {complaint.token}: {simplified_text} "
-        f"Track online: /track/{complaint.token}"
+        f"Update on your grievance {complaint.token}:\n{exact_text}"
     )
     send_notification_task.delay(
         recipient=citizen_phone,
@@ -199,7 +191,7 @@ def process_department_reply_task(reply_id: int):
         complaint_id=complaint.id
     )
 
-    # Notify citizens of linked duplicates as well
+    # Notify citizens of linked duplicates as well with exact text
     linked_duplicates = ComplaintLink.objects.filter(
         primary_complaint=complaint,
         is_split=False
@@ -208,8 +200,7 @@ def process_department_reply_task(reply_id: int):
     for link in linked_duplicates:
         dup = link.duplicate_complaint
         dup_msg = (
-            f"Update on related issue in your ward (Ref: {dup.token}): {simplified_text} "
-            f"Track online: /track/{dup.token}"
+            f"Update on related issue in your ward (Ref: {dup.token}):\n{exact_text}"
         )
         send_notification_task.delay(
             recipient=dup.citizen.phone,
@@ -218,4 +209,11 @@ def process_department_reply_task(reply_id: int):
             complaint_id=dup.id
         )
 
-    return {'reply_id': reply.id, 'simplified': simplified_text, 'success': success}
+    return {'reply_id': reply.id, 'text': exact_text}
+
+
+@shared_task(name='notifications.tasks.process_department_reply_task')
+def process_department_reply_task(reply_id: int):
+    """Alias for dispatch_department_reply_task ensuring backward compatibility."""
+    return dispatch_department_reply_task(reply_id)
+

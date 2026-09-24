@@ -124,7 +124,7 @@ def generate_pdf_report() -> bytes:
         spaceAfter=10
     )
     story.append(Paragraph("Citizen Grievance Management System (CGMS)", title_style))
-    story.append(Paragraph("Kathmandu Metropolitan City — Grievance & SLA Performance Audit", styles['Normal']))
+    story.append(Paragraph("Budhanilkantha Municipality — Grievance & SLA Performance Audit", styles['Normal']))
     story.append(Spacer(1, 15))
 
     stats = get_system_summary_stats()
@@ -204,7 +204,7 @@ def generate_excel_report() -> bytes:
     stats = get_system_summary_stats()
 
     header_font = Font(name="Calibri", size=14, bold=True, color="1E293B")
-    ws_kpi["A1"] = "Kathmandu Metropolitan City - CGMS Performance Report"
+    ws_kpi["A1"] = "Budhanilkantha Municipality - CGMS Performance Report"
     ws_kpi["A1"].font = header_font
     ws_kpi["A2"] = f"Generated on: {timezone.now().strftime('%Y-%m-%d %H:%M:%S')}"
 

@@ -3,6 +3,7 @@ import hmac
 import hashlib
 import json
 import logging
+from django.shortcuts import get_object_or_404
 from django.conf import settings
 from django.http import HttpResponse
 from django.utils import timezone
@@ -12,10 +13,10 @@ from rest_framework.response import Response
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from masterdata.models import Department
-from grievances.models import Complaint, DepartmentReplyLog
-from .models import NotificationLog
+from grievances.models import Complaint, DepartmentReplyLog, OutboundWhatsAppMessage
+from .models import NotificationLog, UnmatchedWhatsAppReply
 from .serializers import NotificationLogSerializer
-from .tasks import process_department_reply_task
+from .tasks import send_notification_task, dispatch_department_reply_task
 from .services.whatsapp_service import get_meta_template_definitions
 from .services.sms_email_service import check_sparrow_sms_credit
 from authentication.permissions import IsSuperAdminUser
@@ -141,9 +142,9 @@ class WhatsAppWebhookView(views.APIView):
                         continue
 
                     # Department matched! Find relevant grievance using three-tier priority:
-                    # 1. Native Meta context.id (swipe-to-reply wamid match)
-                    # 2. Explicit CGMS token parsing in message text
-                    # 3. Last-resort heuristic (single open complaint per department) with warning
+                    # 1. Native Meta context.id (swipe-to-reply wamid match across all outbound messages)
+                    # 2. Explicit CGMS token parsing in message text (must belong to this department)
+                    # 3. Exactly ONE open complaint heuristic. If zero or >1, store as unmatched & clarify.
                     complaint = None
                     match_method = None
 
@@ -154,13 +155,21 @@ class WhatsAppWebhookView(views.APIView):
                     context_id = str(context_obj.get('id', '')).strip()
 
                     if context_id:
-                        # 1a. Direct match against stored department_notification_wamid on Complaint
-                        complaint = Complaint.objects.filter(
-                            department_notification_wamid=context_id,
-                            department=dept
-                        ).first()
-
-                        # 1b. Match against any historical notification wamid for this complaint & department
+                        # 1a. Match against OutboundWhatsAppMessage registry
+                        outbound_match = OutboundWhatsAppMessage.objects.filter(
+                            wamid=context_id,
+                            complaint__department=dept
+                        ).select_related('complaint').first()
+                        if outbound_match and outbound_match.complaint:
+                            complaint = outbound_match.complaint
+                            match_method = 'CONTEXT_ID'
+                        
+                        # 1b. Fallback to complaint direct wamid or historical notification logs
+                        if not complaint:
+                            complaint = Complaint.objects.filter(
+                                department_notification_wamid=context_id,
+                                department=dept
+                            ).first()
                         if not complaint:
                             complaint = Complaint.objects.filter(
                                 notifications__whatsapp_message_id=context_id,
@@ -183,76 +192,102 @@ class WhatsAppWebhookView(views.APIView):
                     # Priority 2: Fallback to Explicit Token in Message Text
                     # -------------------------------------------------------------
                     if not complaint:
-                        token_match = re.search(r'CGMS-\d{4}-[A-Z0-9]{6}', raw_text)
+                        token_match = re.search(r'CGMS-\d{4}-[A-Z0-9]+', raw_text)
                         if token_match:
                             found_token = token_match.group(0)
-                            complaint = Complaint.objects.filter(token=found_token, department=dept).first()
-                            if complaint:
+                            candidate_complaint = Complaint.objects.filter(token=found_token).first()
+                            if candidate_complaint and candidate_complaint.department == dept:
+                                complaint = candidate_complaint
                                 match_method = 'TOKEN_IN_TEXT'
                                 logger.info(
                                     f"[WhatsApp Webhook] Matched complaint {complaint.token} via explicit token "
                                     f"in text (Department: {dept.name})."
                                 )
                             else:
-                                logger.info(
-                                    f"[WhatsApp Webhook] Token '{found_token}' found in text but does not belong "
-                                    f"to department '{dept.name}'."
+                                # Token belongs to another department or doesn't exist -> REJECT & treat as unmatched
+                                logger.warning(
+                                    f"[WhatsApp Webhook] Token '{found_token}' belongs to another department "
+                                    f"or is invalid for sender {dept.name}. Treating as unmatched."
                                 )
+                                UnmatchedWhatsAppReply.objects.create(
+                                    department=dept,
+                                    sender_phone=sender_raw,
+                                    wamid=msg.get('id'),
+                                    raw_text=raw_text,
+                                    status=UnmatchedWhatsAppReply.Status.PENDING
+                                )
+                                clarify_msg = (
+                                    f"The grievance token '{found_token}' is not assigned to your department. "
+                                    f"Please reply with a valid token assigned to your department, or swipe-reply directly to the complaint message."
+                                )
+                                send_notification_task.delay(
+                                    recipient=sender_raw,
+                                    message_type='CLARIFICATION_REQUEST',
+                                    content=clarify_msg
+                                )
+                                unmatched_count += 1
+                                continue
 
                     # -------------------------------------------------------------
-                    # Priority 3: Last-Resort Heuristic (Single Open Complaint per Dept)
+                    # Priority 3: Single Open Complaint Heuristic (Only if exactly 1 open)
                     # -------------------------------------------------------------
                     if not complaint:
-                        logger.warning(
-                            f"[WhatsApp Webhook] [LAST-RESORT HEURISTIC USED] Neither valid context.id nor explicit token "
-                            f"matched for sender '{sender_raw}' (Department: '{dept.name}'). Relying on single open complaint "
-                            f"heuristic, which may be ambiguous if multiple grievances exist."
-                        )
-                        match_method = 'LAST_RESORT_HEURISTIC'
-
-                        # 3a. Open grievance awaiting first reply
-                        complaint = Complaint.objects.filter(
+                        open_complaints = Complaint.objects.filter(
                             department=dept,
-                            status__in=[Complaint.Status.ASSIGNED, Complaint.Status.IN_PROGRESS, Complaint.Status.UNDER_REVIEW],
-                            dept_replied_at__isnull=True
-                        ).order_by('-assigned_at').first()
+                            status__in=[Complaint.Status.ASSIGNED, Complaint.Status.IN_PROGRESS, Complaint.Status.UNDER_REVIEW]
+                        ).order_by('-assigned_at')
 
-                        # 3b. Active grievance in progress or under review
-                        if not complaint:
-                            complaint = Complaint.objects.filter(
+                        count_open = open_complaints.count()
+                        if count_open == 1:
+                            complaint = open_complaints.first()
+                            match_method = 'SINGLE_OPEN_COMPLAINT'
+                            logger.warning(
+                                f"[WhatsApp Webhook] LAST-RESORT HEURISTIC USED: Exactly 1 open complaint for {dept.name}. "
+                                f"Attached reply to {complaint.token}."
+                            )
+                        else:
+                            # 0 or more than 1 open complaints: DO NOT guess or attach
+                            logger.warning(
+                                f"[WhatsApp Webhook] Ambiguous reply: {dept.name} has {count_open} open complaints. "
+                                f"Storing as unmatched and prompting department head for clarification."
+                            )
+                            UnmatchedWhatsAppReply.objects.create(
                                 department=dept,
-                                status__in=[Complaint.Status.ASSIGNED, Complaint.Status.IN_PROGRESS, Complaint.Status.UNDER_REVIEW]
-                            ).order_by('-assigned_at').first()
+                                sender_phone=sender_raw,
+                                wamid=msg.get('id'),
+                                raw_text=raw_text,
+                                status=UnmatchedWhatsAppReply.Status.PENDING
+                            )
+                            open_list = "\n".join(f"- {c.token}: {c.title[:40]}" for c in open_complaints[:5])
+                            clarify_msg = (
+                                "We couldn't tell which complaint this reply is for. "
+                                "Please swipe-reply to that complaint's message, or include its token (e.g. CGMS-2026-XXXXXX)."
+                            )
+                            if open_list:
+                                clarify_msg += f"\n\nOpen complaints:\n{open_list}"
 
-                        # 3c. Most recent non-closed complaint
-                        if not complaint:
-                            complaint = Complaint.objects.filter(
-                                department=dept
-                            ).exclude(status=Complaint.Status.CLOSED).order_by('-created_at').first()
+                            send_notification_task.delay(
+                                recipient=sender_raw,
+                                message_type='CLARIFICATION_REQUEST',
+                                content=clarify_msg
+                            )
+                            unmatched_count += 1
+                            continue
 
-                    if not complaint:
-                        logger.warning(
-                            f"[WhatsApp Webhook] Department '{dept.name}' ({sender_raw}) sent reply, "
-                            f"but has no active assigned grievances."
-                        )
-                        continue
-
-
-                    # Record DepartmentReplyLog
+                    # Record DepartmentReplyLog with exact text
                     reply = DepartmentReplyLog.objects.create(
                         complaint=complaint,
                         department=dept,
                         author=None,  # Inbound WhatsApp Webhook
-                        raw_text=raw_text,
-                        ai_processing_status=DepartmentReplyLog.AIStatus.PENDING
+                        raw_text=raw_text
                     )
 
                     # Mark reply SLA fulfilled
                     complaint.dept_replied_at = timezone.now()
                     complaint.save(update_fields=['dept_replied_at'])
 
-                    # Queue Celery task for AI plain-language text simplification and citizen notification
-                    process_department_reply_task.delay(reply.id)
+                    # Dispatch exact words to citizen
+                    dispatch_department_reply_task.delay(reply.id)
 
                     logger.info(
                         f"[WhatsApp Webhook] Successfully ingested reply from {dept.name} for "
@@ -299,4 +334,78 @@ class SparrowSMSCreditView(views.APIView):
     def get(self, request):
         credit_data = check_sparrow_sms_credit()
         return Response(credit_data, status=status.HTTP_200_OK)
+
+
+class UnmatchedRepliesListView(generics.ListAPIView):
+    """
+    Super Admin endpoint to list unmatched WhatsApp replies from department heads.
+    """
+    permission_classes = [IsSuperAdminUser]
+
+    @extend_schema(tags=['Notifications'])
+    def get(self, request, *args, **kwargs):
+        status_filter = request.query_params.get('status', 'PENDING')
+        qs = UnmatchedWhatsAppReply.objects.select_related('department', 'matched_complaint').all()
+        if status_filter != 'ALL':
+            qs = qs.filter(status=status_filter)
+        
+        data = []
+        for item in qs:
+            data.append({
+                'id': item.id,
+                'department_id': item.department_id,
+                'department_name': item.department.name if item.department else None,
+                'sender_phone': item.sender_phone,
+                'wamid': item.wamid,
+                'raw_text': item.raw_text,
+                'status': item.status,
+                'matched_complaint_id': item.matched_complaint_id,
+                'matched_complaint_token': item.matched_complaint.token if item.matched_complaint else None,
+                'created_at': item.created_at,
+                'assigned_at': item.assigned_at
+            })
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class UnmatchedReplyAssignView(views.APIView):
+    """
+    Super Admin endpoint to manually attach an unmatched reply to a specific complaint.
+    """
+    permission_classes = [IsSuperAdminUser]
+
+    @extend_schema(tags=['Notifications'])
+    def post(self, request, pk, *args, **kwargs):
+        unmatched = get_object_or_404(UnmatchedWhatsAppReply, pk=pk)
+        complaint_id = request.data.get('complaint_id')
+        if not complaint_id:
+            return Response({'error': 'complaint_id is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        
+        complaint = get_object_or_404(Complaint, pk=complaint_id)
+        
+        # Attach reply
+        reply = DepartmentReplyLog.objects.create(
+            complaint=complaint,
+            department=complaint.department,
+            author=request.user,
+            raw_text=unmatched.raw_text
+        )
+        complaint.dept_replied_at = timezone.now()
+        complaint.save(update_fields=['dept_replied_at'])
+
+        unmatched.status = UnmatchedWhatsAppReply.Status.ASSIGNED
+        unmatched.matched_complaint = complaint
+        unmatched.assigned_by = request.user
+        unmatched.assigned_at = timezone.now()
+        unmatched.save()
+
+        # Dispatch exact text to citizen
+        dispatch_department_reply_task.delay(reply.id)
+
+        return Response({
+            'status': 'assigned',
+            'complaint_id': complaint.id,
+            'complaint_token': complaint.token,
+            'reply_id': reply.id
+        }, status=status.HTTP_200_OK)
+
 

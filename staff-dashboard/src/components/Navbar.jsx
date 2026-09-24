@@ -57,7 +57,7 @@ export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
           </div>
           <div>
             <div className="text-base font-serif-civic font-bold leading-tight">
-              Kathmandu Metropolitan City
+              Budhanilkantha Municipality
             </div>
             <div className="text-xs text-slate-400">
               Citizen Grievance Management System (CGMS) Operations
@@ -157,6 +157,16 @@ export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
                 }`}
               >
                 Notification Audit (WhatsApp / SMS Fallback)
+              </button>
+              <button
+                onClick={() => setActiveTab('unmatched')}
+                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors ${
+                  activeTab === 'unmatched'
+                    ? 'bg-[#1E3A5F] text-white font-semibold'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Unmatched WhatsApp Replies
               </button>
             </>
           ) : (

@@ -40,6 +40,7 @@ class NotificationLog(models.Model):
         help_text="Meta WhatsApp Cloud API message ID (wamid) upon successful dispatch."
     )
     error_message = models.TextField(blank=True)
+    sms_parts = models.PositiveIntegerField(default=1, help_text="Number of telecom SMS billable segments.")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -48,3 +49,49 @@ class NotificationLog(models.Model):
     def __str__(self):
         fallback_str = f" [Fallback: {self.fallback_channel}]" if self.fallback_used else ""
         return f"[{self.channel_attempted}] -> {self.recipient} ({self.status}){fallback_str}: {self.message_type}"
+
+
+class UnmatchedWhatsAppReply(models.Model):
+    class Status(models.TextChoices):
+        PENDING = 'PENDING', 'Pending Admin Assignment'
+        ASSIGNED = 'ASSIGNED', 'Assigned'
+        IGNORED = 'IGNORED', 'Ignored'
+
+    department = models.ForeignKey(
+        'masterdata.Department',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='unmatched_replies'
+    )
+    sender_phone = models.CharField(max_length=30)
+    wamid = models.CharField(max_length=255, blank=True, null=True)
+    raw_text = models.TextField()
+    matched_complaint = models.ForeignKey(
+        'grievances.Complaint',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='assigned_unmatched_replies'
+    )
+    status = models.CharField(
+        max_length=30,
+        choices=Status.choices,
+        default=Status.PENDING
+    )
+    assigned_by = models.ForeignKey(
+        'authentication.User',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='assigned_replies'
+    )
+    assigned_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"Unmatched reply from {self.sender_phone} ({self.status}): {self.raw_text[:30]}"
+

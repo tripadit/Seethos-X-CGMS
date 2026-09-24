@@ -48,7 +48,7 @@ export default function Login({ onLoginSuccess }) {
             Municipal Staff Administration
           </h2>
           <p className="text-xs text-slate-300 mt-1">
-            Kathmandu Metropolitan City • CGMS Internal Operations
+            Budhanilkantha Municipality • CGMS Internal Operations
           </p>
         </div>
 

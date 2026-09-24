@@ -53,7 +53,7 @@ def get_meta_template_definitions() -> List[Dict[str, Any]]:
                     ),
                     "example": {
                         "body_text": [
-                            ["Ram Bahadur Shrestha", "Road & Pothole", "CGMS-2026-A1B2C3", "48", "https://cgms.kathmandu.gov.np/track/CGMS-2026-A1B2C3"]
+                            ["Ram Bahadur Shrestha", "Road & Pothole", "CGMS-2026-A1B2C3", "48", "http://localhost:5173/track/CGMS-2026-A1B2C3"]
                         ]
                     }
                 },
@@ -147,7 +147,7 @@ def get_meta_template_definitions() -> List[Dict[str, Any]]:
                     ),
                     "example": {
                         "body_text": [
-                            ["Sita Devi Sharma", "CGMS-2026-A1B2C3", "IN_PROGRESS", "Technicians dispatched to inspect broken main line.", "https://cgms.kathmandu.gov.np/track/CGMS-2026-A1B2C3"]
+                            ["Sita Devi Sharma", "CGMS-2026-A1B2C3", "IN_PROGRESS", "Technicians dispatched to inspect broken main line.", "http://localhost:5173/track/CGMS-2026-A1B2C3"]
                         ]
                     }
                 },
@@ -189,13 +189,15 @@ def build_template_payload(
             }
         }
 
+    base_url = getattr(settings, 'PUBLIC_TRACKING_BASE_URL', 'http://localhost:5173').rstrip('/')
+
     # Production / Approved Custom Templates Mapping
     if message_type in ['CITIZEN_REGISTRATION', 'CITIZEN_LOGIN_OTP']:
         citizen_name = complaint.citizen.full_name if complaint and complaint.citizen else "Citizen"
         category_name = complaint.category.name if complaint and complaint.category else "Municipal Service"
         token = complaint.token if complaint else "CGMS-OTP"
         sla = str(complaint.category.default_sla_hours) if complaint and complaint.category else "48"
-        track_url = f"https://cgms.kathmandu.gov.np/track/{token}"
+        track_url = f"{base_url}/track/{token}"
 
         return {
             "messaging_product": "whatsapp",
@@ -223,8 +225,11 @@ def build_template_payload(
     elif message_type in ['DEPT_NEW_ASSIGNMENT', 'COMPLAINT_REOPENED_DEPT']:
         dept_name = complaint.department.name if complaint and complaint.department else "Department Head"
         token = complaint.token if complaint else "Grievance"
-        ward_text = f"Ward {complaint.detected_ward.number if complaint.detected_ward else 'General'}" if complaint else "Ward 1"
-        issue = (complaint.title if complaint else content[:50]).strip()
+        ward_num = complaint.detected_ward.number if complaint and complaint.detected_ward else (complaint.manual_ward.number if complaint and complaint.manual_ward else 'General')
+        ward_text = f"Ward {ward_num}"
+        # Citizen description included for department head
+        desc_text = complaint.description if complaint and complaint.description else (complaint.title if complaint else content[:50])
+        issue = desc_text.strip().replace('\n', ' ').replace('\r', ' ')[:100]
         reply_sla = str(complaint.category.default_reply_sla_hours) if complaint and complaint.category else "24"
 
         return {
@@ -281,8 +286,16 @@ def build_template_payload(
         citizen_name = complaint.citizen.full_name if complaint and complaint.citizen else "Citizen"
         token = complaint.token if complaint else "CGMS-Update"
         status_val = complaint.status if complaint else "UPDATE"
-        details = content[:150]
-        track_url = f"https://cgms.kathmandu.gov.np/track/{token}"
+        track_url = f"{base_url}/track/{token}"
+
+        # Long message & newline handling for Meta template parameters
+        has_newlines = '\n' in content or '\r' in content
+        clean_first_line = content.split('\n')[0].split('\r')[0].strip()
+        if has_newlines or len(content) > 350:
+            preview_text = clean_first_line[:300].strip()
+            details = f"{preview_text}... Read the full reply: {track_url}"
+        else:
+            details = content.replace('\n', ' ').replace('\r', ' ')[:350]
 
         return {
             "messaging_product": "whatsapp",

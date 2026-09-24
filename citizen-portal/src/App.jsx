@@ -63,7 +63,7 @@ function CitizenApp() {
       <footer className="bg-white border-t border-[#D5D0C7] py-6 text-center text-xs text-slate-500">
         <div className="max-w-6xl mx-auto px-4">
           <p className="font-semibold text-slate-700 mb-1">
-            Kathmandu Metropolitan City (KMC) • Citizen Grievance Management System
+            Budhanilkantha Municipality • Citizen Grievance Management System
           </p>
           <p>
             Official Public Service Delivery Platform under Nepal Municipal Governance Standards.

@@ -74,7 +74,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
         <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between">
           <div>
             <h3 className="text-lg font-serif-civic font-bold">{t('auth_title')}</h3>
-            <p className="text-xs text-slate-300">Kathmandu Metropolitan City Identity</p>
+            <p className="text-xs text-slate-300">Budhanilkantha Municipality Identity</p>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-white p-1">
             <X className="w-5 h-5" />

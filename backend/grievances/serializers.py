@@ -21,7 +21,7 @@ class DepartmentReplyLogSerializer(serializers.ModelSerializer):
         model = DepartmentReplyLog
         fields = [
             'id', 'department', 'department_name', 'author', 'author_name',
-            'raw_text', 'simplified_text', 'ai_processing_status', 'created_at'
+            'raw_text', 'created_at'
         ]
 
 
@@ -99,6 +99,8 @@ class ComplaintDetailSerializer(serializers.ModelSerializer):
     replies = DepartmentReplyLogSerializer(many=True, read_only=True)
     reassignment_history = ReassignmentLogSerializer(many=True, read_only=True)
     escalations = EscalationLogSerializer(many=True, read_only=True)
+    latitude = serializers.SerializerMethodField()
+    longitude = serializers.SerializerMethodField()
     can_reopen = serializers.SerializerMethodField()
     reopen_window_days_remaining = serializers.SerializerMethodField()
     linked_duplicates = serializers.SerializerMethodField()
@@ -107,6 +109,12 @@ class ComplaintDetailSerializer(serializers.ModelSerializer):
     class Meta:
         model = Complaint
         fields = '__all__'
+
+    def get_latitude(self, obj):
+        return obj.location.y if obj.location else None
+
+    def get_longitude(self, obj):
+        return obj.location.x if obj.location else None
 
     def get_can_reopen(self, obj):
         return obj.can_reopen()
@@ -147,6 +155,8 @@ class ComplaintTrackSerializer(serializers.ModelSerializer):
     department_name = serializers.CharField(source='department.name', read_only=True)
     ward_name = serializers.CharField(source='effective_ward.name', read_only=True)
     ward_number = serializers.IntegerField(source='effective_ward.number', read_only=True)
+    latitude = serializers.SerializerMethodField()
+    longitude = serializers.SerializerMethodField()
     replies = serializers.SerializerMethodField()
     can_reopen = serializers.SerializerMethodField()
     reopen_window_days_remaining = serializers.SerializerMethodField()
@@ -155,12 +165,18 @@ class ComplaintTrackSerializer(serializers.ModelSerializer):
         model = Complaint
         fields = [
             'token', 'title', 'description', 'category_name', 'department_name',
-            'status', 'priority', 'ward_number', 'ward_name', 'is_duplicate',
-            'created_at', 'resolved_at', 'closed_at', 'resolution_proof',
+            'status', 'priority', 'ward_number', 'ward_name', 'latitude', 'longitude',
+            'is_duplicate', 'created_at', 'resolved_at', 'closed_at', 'resolution_proof',
             'resolution_notes', 'citizen_rating', 'citizen_feedback',
             'replies', 'can_reopen', 'reopen_window_days_remaining',
             'reopen_count', 'reopened_at'
         ]
+
+    def get_latitude(self, obj):
+        return obj.location.y if obj.location else None
+
+    def get_longitude(self, obj):
+        return obj.location.x if obj.location else None
 
     def get_can_reopen(self, obj):
         return obj.can_reopen()
@@ -173,12 +189,12 @@ class ComplaintTrackSerializer(serializers.ModelSerializer):
         return 0
 
     def get_replies(self, obj):
-        # Present simplified plain-language text to citizen
+        # Present exact raw text to citizen byte-for-byte
         return [
             {
                 'id': r.id,
                 'department': r.department.name,
-                'message': r.simplified_text or r.raw_text,
+                'message': r.raw_text,
                 'created_at': r.created_at,
             }
             for r in obj.replies.all()

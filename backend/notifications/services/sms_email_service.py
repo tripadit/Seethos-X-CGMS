@@ -43,6 +43,27 @@ def normalize_sparrow_phone(phone: str) -> str:
     return cleaned
 
 
+def calculate_sms_parts(text: str) -> int:
+    """
+    Calculates telecom billable SMS parts based on GSM-7 vs UCS-2 encoding.
+    - GSM-7 (standard Latin/ASCII): 160 chars for 1 part, 153 chars per segment if multi-part.
+    - UCS-2 (Nepali Devanagari / Unicode / emojis): 70 chars for 1 part, 67 chars per segment if multi-part.
+    """
+    if not text:
+        return 1
+    is_unicode = any(ord(c) > 127 for c in text)
+    length = len(text)
+    if is_unicode:
+        if length <= 70:
+            return 1
+        return (length + 66) // 67
+    else:
+        if length <= 160:
+            return 1
+        return (length + 152) // 153
+
+
+
 def send_sparrow_sms(
     recipient: str,
     message_type: str,

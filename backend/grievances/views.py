@@ -425,7 +425,7 @@ class ComplaintViewSet(viewsets.ModelViewSet):
     def add_reply(self, request, pk=None):
         """
         Department head submits free-text response.
-        Marks reply SLA as fulfilled and queues async AI simplification.
+        Marks reply SLA as fulfilled and dispatches exact words to citizen.
         """
         complaint = self.get_object()
         serializer = DepartmentReplyCreateSerializer(data=request.data)
@@ -436,19 +436,18 @@ class ComplaintViewSet(viewsets.ModelViewSet):
             complaint=complaint,
             department=complaint.department or request.user.department,
             author=request.user,
-            raw_text=raw_text,
-            ai_processing_status=DepartmentReplyLog.AIStatus.PENDING
+            raw_text=raw_text
         )
 
         # Fulfill Reply SLA
         complaint.dept_replied_at = timezone.now()
         complaint.save(update_fields=['dept_replied_at'])
 
-        # Queue async AI plain-language simplification and citizen dispatch
+        # Dispatch exact text to citizen
         process_department_reply_task.delay(reply.id)
 
         return Response({
-            'message': 'Reply submitted and queued for plain-language delivery.',
+            'message': 'Reply submitted and dispatched directly to citizen.',
             'reply_id': reply.id,
             'raw_text': reply.raw_text,
         }, status=status.HTTP_201_CREATED)

@@ -4,7 +4,7 @@ from django.conf import settings
 class Ward(models.Model):
     number = models.PositiveIntegerField(unique=True, db_index=True)
     name = models.CharField(max_length=100)
-    municipality_name = models.CharField(max_length=100, default='Kathmandu Metropolitan City')
+    municipality_name = models.CharField(max_length=100, default='Budhanilkantha Municipality')
     boundary = models.PolygonField(srid=4326)
     created_at = models.DateTimeField(auto_now_add=True)
 

@@ -2,7 +2,7 @@ import { createContext, useContext, useState } from 'react';
 
 export const translations = {
   en: {
-    portal_title: "Kathmandu Metropolitan City",
+    portal_title: "Budhanilkantha Municipality",
     portal_subtitle: "Citizen Grievance Management System",
     tagline: "Transparent, rule-based grievance resolution for every ward.",
     nav_submit: "File Grievance",
@@ -61,7 +61,7 @@ export const translations = {
     rate_btn: "Submit Rating",
   },
   ne: {
-    portal_title: "काठमाडौँ महानगरपालिका",
+    portal_title: "बूढानीलकण्ठ नगरपालिका",
     portal_subtitle: "नागरिक गुनासो व्यवस्थापन प्रणाली",
     tagline: "प्रत्येक वडाका लागि पारदर्शी र नियममा आधारित गुनासो समाधान।",
     nav_submit: "गुनासो दर्ता",

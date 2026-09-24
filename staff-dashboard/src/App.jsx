@@ -67,7 +67,7 @@ export default function App() {
       <footer className="bg-white border-t border-[#D5D0C7] py-5 text-center text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4">
           <p className="font-semibold text-slate-700 mb-1">
-            Kathmandu Metropolitan City (KMC) • Internal Grievance Management Infrastructure
+            Budhanilkantha Municipality • Internal Grievance Management Infrastructure
           </p>
           <p>
             Complies with Nepal Public Service Operations and National IT Guidelines.

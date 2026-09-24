@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import apiClient from '../api';
+import GrievanceMap from './GrievanceMap';
 import {
   Clock,
   AlertTriangle,
@@ -11,7 +12,9 @@ import {
   MessageSquare,
   FileText,
   X,
-  RefreshCw
+  RefreshCw,
+  MapPin,
+  Filter
 } from 'lucide-react';
 
 export default function DepartmentHeadDashboard({ user }) {
@@ -19,6 +22,13 @@ export default function DepartmentHeadDashboard({ user }) {
   const [loading, setLoading] = useState(true);
   const [selectedComplaint, setSelectedComplaint] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
+
+  // Filter & Sorting state
+  const [statusFilter, setStatusFilter] = useState('ALL');
+  const [wardFilter, setWardFilter] = useState('ALL');
+  const [categoryFilter, setCategoryFilter] = useState('ALL');
+  const [overdueOnly, setOverdueOnly] = useState(false);
+  const [sortBy, setSortBy] = useState('SLA_ASC');
 
   // Status update state
   const [newStatus, setNewStatus] = useState('');
@@ -99,10 +109,9 @@ export default function DepartmentHeadDashboard({ user }) {
         raw_text: rawReplyText.trim(),
       });
       setRawReplyText('');
-      // Refresh details to view pending AI simplification
       openDetail(selectedComplaint.id);
       fetchComplaints();
-      alert('Department reply submitted. Background AI worker is preparing plain-language citizen notification.');
+      alert('Department reply submitted. Direct notification dispatched to citizen.');
     } catch (err) {
       alert(err.response?.data?.error || 'Failed to submit reply.');
     } finally {
@@ -123,6 +132,36 @@ export default function DepartmentHeadDashboard({ user }) {
       alert('Failed to split duplicate.');
     }
   };
+
+  // Unique categories for filtering
+  const uniqueCategories = useMemo(() => {
+    return Array.from(new Set(complaints.map(c => c.category_name).filter(Boolean))).sort();
+  }, [complaints]);
+
+  // Filtered & Sorted complaints
+  const filteredComplaints = useMemo(() => {
+    return complaints.filter(c => {
+      if (statusFilter !== 'ALL' && c.status !== statusFilter) return false;
+      if (wardFilter !== 'ALL' && String(c.ward_number) !== String(wardFilter)) return false;
+      if (categoryFilter !== 'ALL' && (c.category_name || '') !== categoryFilter) return false;
+      if (overdueOnly && !(c.is_resolution_breached || c.is_reply_breached)) return false;
+      return true;
+    }).sort((a, b) => {
+      if (sortBy === 'SLA_ASC') {
+        const aBreached = a.is_resolution_breached || a.is_reply_breached;
+        const bBreached = b.is_resolution_breached || b.is_reply_breached;
+        if (aBreached && !bBreached) return -1;
+        if (!aBreached && bBreached) return 1;
+        if (a.resolution_deadline && b.resolution_deadline) {
+          return new Date(a.resolution_deadline) - new Date(b.resolution_deadline);
+        }
+        if (a.resolution_deadline && !b.resolution_deadline) return -1;
+        if (!a.resolution_deadline && b.resolution_deadline) return 1;
+        return new Date(b.created_at) - new Date(a.created_at);
+      }
+      return new Date(b.created_at) - new Date(a.created_at);
+    });
+  }, [complaints, statusFilter, wardFilter, categoryFilter, overdueOnly, sortBy]);
 
   // Metrics
   const totalCount = complaints.length;
@@ -173,18 +212,87 @@ export default function DepartmentHeadDashboard({ user }) {
 
       {/* Complaints Table */}
       <div className="bg-white rounded-lg border border-[#D5D0C7] shadow-xs overflow-hidden">
-        <div className="p-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
-          <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
-            Operational Grievance Docket
-          </h3>
-          <span className="text-xs text-slate-500">{complaints.length} Records</span>
+        <div className="p-4 border-b border-slate-200 bg-slate-50 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div>
+            <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wider">
+              Operational Grievance Docket
+            </h3>
+            <span className="text-xs text-slate-500">
+              Showing {filteredComplaints.length} of {complaints.length} Records
+            </span>
+          </div>
+
+          {/* Filter & Sort Controls */}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            {/* Status Filter */}
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-2 py-1 border border-slate-300 rounded bg-white font-medium text-slate-700"
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="ASSIGNED">Assigned</option>
+              <option value="IN_PROGRESS">In Progress</option>
+              <option value="RESOLVED">Resolved</option>
+              <option value="CLOSED">Closed</option>
+            </select>
+
+            {/* Ward Filter */}
+            <select
+              value={wardFilter}
+              onChange={(e) => setWardFilter(e.target.value)}
+              className="px-2 py-1 border border-slate-300 rounded bg-white font-medium text-slate-700"
+            >
+              <option value="ALL">All Wards</option>
+              {Array.from({ length: 13 }, (_, i) => i + 1).map((w) => (
+                <option key={w} value={String(w)}>Ward {w}</option>
+              ))}
+            </select>
+
+            {/* Category Filter */}
+            {uniqueCategories.length > 0 && (
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="px-2 py-1 border border-slate-300 rounded bg-white font-medium text-slate-700 max-w-[150px] truncate"
+              >
+                <option value="ALL">All Categories</option>
+                {uniqueCategories.map((cat) => (
+                  <option key={cat} value={cat}>{cat}</option>
+                ))}
+              </select>
+            )}
+
+            {/* Overdue Checkbox */}
+            <label className="flex items-center space-x-1.5 px-2 py-1 border border-slate-300 rounded bg-white cursor-pointer select-none text-slate-700">
+              <input
+                type="checkbox"
+                checked={overdueOnly}
+                onChange={(e) => setOverdueOnly(e.target.checked)}
+                className="rounded text-red-600 focus:ring-red-500"
+              />
+              <span className={overdueOnly ? 'text-red-700 font-bold' : ''}>Overdue Only</span>
+            </label>
+
+            {/* Sort Dropdown */}
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              className="px-2 py-1 border border-slate-300 rounded bg-white font-medium text-slate-700"
+            >
+              <option value="SLA_ASC">Sort: Urgent SLA First</option>
+              <option value="NEWEST">Sort: Newest First</option>
+            </select>
+          </div>
         </div>
 
         {loading ? (
           <div className="p-8 text-center text-xs text-slate-500">Loading complaints...</div>
-        ) : complaints.length === 0 ? (
+        ) : filteredComplaints.length === 0 ? (
           <div className="p-8 text-center text-xs text-slate-500">
-            No grievances currently assigned to your department.
+            {complaints.length === 0
+              ? 'No grievances currently assigned to your department.'
+              : 'No grievances match the selected filters.'}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -201,7 +309,7 @@ export default function DepartmentHeadDashboard({ user }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {complaints.map((c) => (
+                {filteredComplaints.map((c) => (
                   <tr key={c.id} className="hover:bg-slate-50/80 transition-colors">
                     <td className="py-3 px-4 font-mono font-bold text-slate-900">{c.token}</td>
                     <td className="py-3 px-4">
@@ -285,6 +393,27 @@ export default function DepartmentHeadDashboard({ user }) {
                 </div>
               </div>
 
+              {/* Reported Location Map */}
+              {selectedComplaint.latitude && selectedComplaint.longitude && (
+                <div className="border border-slate-200 rounded p-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center space-x-1.5">
+                      <MapPin className="w-4 h-4 text-blue-700" />
+                      <span>Reported Location (Ward {selectedComplaint.effective_ward?.number || 'Detected'})</span>
+                    </span>
+                    <span className="text-[11px] font-mono text-slate-500">
+                      {Number(selectedComplaint.latitude).toFixed(5)}, {Number(selectedComplaint.longitude).toFixed(5)}
+                    </span>
+                  </div>
+                  <GrievanceMap
+                    initialLat={Number(selectedComplaint.latitude)}
+                    initialLng={Number(selectedComplaint.longitude)}
+                    interactive={false}
+                    height="200px"
+                  />
+                </div>
+              )}
+
               {/* Status Update Form */}
               <div className="border border-slate-200 rounded p-4">
                 <h4 className="text-xs font-bold uppercase text-slate-800 mb-3 tracking-wider">
@@ -336,25 +465,28 @@ export default function DepartmentHeadDashboard({ user }) {
                 </form>
               </div>
 
-              {/* Submit Department Reply (triggers AI plain language) */}
+              {/* Submit Department Reply (Direct Words, No AI) */}
               <div className="border border-slate-200 rounded p-4">
                 <div className="flex items-center space-x-1.5 mb-2 text-slate-800">
                   <MessageSquare className="w-4 h-4 text-blue-700" />
                   <h4 className="text-xs font-bold uppercase tracking-wider">
-                    Submit Technical Department Reply
+                    Submit Department Reply
                   </h4>
                 </div>
-                <p className="text-xs text-slate-500 mb-3">
-                  Your raw technical response will be processed by the AI summarizer to deliver a clean, polite, plain-language SMS/WhatsApp status update to the citizen.
-                </p>
+                
+                {/* Prominent Exact Text Notice */}
+                <div className="bg-amber-50 border border-amber-300 rounded p-2.5 text-xs text-amber-900 font-semibold mb-3 flex items-center space-x-2">
+                  <span className="w-2 h-2 rounded-full bg-amber-600 inline-block shrink-0"></span>
+                  <span>This message will be sent to the citizen exactly as you write it.</span>
+                </div>
 
                 <form onSubmit={handleAddReply} className="space-y-3 text-xs">
                   <textarea
-                    rows={2}
+                    rows={3}
                     value={rawReplyText}
                     onChange={(e) => setRawReplyText(e.target.value)}
                     placeholder="e.g. Work order #402 dispatched with 3-man crew; road surface prep in progress."
-                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded"
+                    className="w-full px-2.5 py-1.5 border border-slate-300 rounded font-normal"
                     required
                   />
                   <button
@@ -363,7 +495,7 @@ export default function DepartmentHeadDashboard({ user }) {
                     className="px-4 py-2 bg-[#14273E] hover:bg-[#0E1E31] text-white font-semibold rounded transition-colors disabled:opacity-50 flex items-center space-x-1.5"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>{replySubmitting ? 'Submitting...' : 'Send Technical Reply'}</span>
+                    <span>{replySubmitting ? 'Submitting...' : 'Send Reply to Citizen'}</span>
                   </button>
                 </form>
 
@@ -371,20 +503,15 @@ export default function DepartmentHeadDashboard({ user }) {
                 {selectedComplaint.replies && selectedComplaint.replies.length > 0 && (
                   <div className="mt-4 pt-3 border-t border-slate-200 space-y-2">
                     <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider block">
-                      Prior Responses:
+                      Prior Responses Sent to Citizen:
                     </span>
                     {selectedComplaint.replies.map((r) => (
                       <div key={r.id} className="p-2.5 bg-slate-50 rounded border border-slate-200 text-xs">
                         <div className="text-[10px] text-slate-500 flex justify-between mb-1">
-                          <span>By: {r.author_name} ({r.created_at?.slice(0, 16)})</span>
-                          <span className="font-mono">{r.ai_processing_status}</span>
+                          <span className="font-semibold text-slate-700">By: {r.author_name}</span>
+                          <span>{r.created_at?.slice(0, 16).replace('T', ' ')}</span>
                         </div>
-                        <div className="text-slate-800 font-mono text-[11px] mb-1">Raw: "{r.raw_text}"</div>
-                        {r.simplified_text && (
-                          <div className="text-emerald-800 bg-emerald-50/60 p-1.5 rounded text-[11px]">
-                            Citizen Notification Text: "{r.simplified_text}"
-                          </div>
-                        )}
+                        <div className="text-slate-800 text-xs leading-relaxed whitespace-pre-wrap">{r.raw_text}</div>
                       </div>
                     ))}
                   </div>

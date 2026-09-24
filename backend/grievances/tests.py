@@ -1,5 +1,8 @@
 import os
+from pathlib import Path
 from datetime import timedelta
+from django.conf import settings
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from django.contrib.gis.geos import Point, Polygon
@@ -18,31 +21,11 @@ class CGMSCoreSystemTests(TestCase):
     def setUp(self):
         self.client = APIClient()
 
-        # Seed Ward 1 (Naxal) and Ward 2 (Lazimpat)
-        self.ward1 = Ward.objects.create(
-            number=1,
-            name='Naxal',
-            municipality_name='Kathmandu Metropolitan City',
-            boundary=Polygon([
-                (85.3200, 27.7080),
-                (85.3300, 27.7080),
-                (85.3300, 27.7180),
-                (85.3200, 27.7180),
-                (85.3200, 27.7080),
-            ])
-        )
-        self.ward2 = Ward.objects.create(
-            number=2,
-            name='Lazimpat',
-            municipality_name='Kathmandu Metropolitan City',
-            boundary=Polygon([
-                (85.3150, 27.7181),
-                (85.3250, 27.7181),
-                (85.3250, 27.7280),
-                (85.3150, 27.7280),
-                (85.3150, 27.7181),
-            ])
-        )
+        # Seed Budhanilkantha Municipality 13 official wards from survey GeoJSON
+        geojson_path = Path(settings.BASE_DIR) / 'masterdata' / 'data' / 'budhanilkantha_wards.geojson'
+        call_command('import_ward_boundaries', str(geojson_path), clear_existing=True)
+        self.ward1 = Ward.objects.get(number=1)
+        self.ward2 = Ward.objects.get(number=2)
 
         # Seed Departments
         self.dept_roads = Department.objects.create(
@@ -141,13 +124,13 @@ class CGMSCoreSystemTests(TestCase):
     def test_02_complaint_submission_correct_rule_based_routing(self):
         self.client.force_authenticate(user=self.citizen_user)
 
-        # Inside Ward 1 coordinates: lat=27.7120, lng=85.3240
+        # Inside Budhanilkantha Ward 1 coordinates: lat=27.786009, lng=85.376823
         payload = {
             'category_id': self.cat_road.id,
-            'title': 'Deep pothole outside Bhatbhateni Naxal',
-            'description': 'A dangerous 2-foot pothole has opened up causing traffic accidents.',
-            'latitude': 27.7120,
-            'longitude': 85.3240,
+            'title': 'Road landslide debris near Chapali',
+            'description': 'Monsoon runoff brought rocks and debris across the ward access road.',
+            'latitude': 27.786009,
+            'longitude': 85.376823,
             'manual_ward_id': self.ward1.id
         }
         res = self.client.post('/api/v1/grievances/submit/', payload)
@@ -165,10 +148,10 @@ class CGMSCoreSystemTests(TestCase):
         # Category "Others" routes to Super Admin review queue with no dept
         payload_others = {
             'category_id': self.cat_others.id,
-            'title': 'Unusual encroachment in local pond',
-            'description': 'Someone is dumping debris into ancient pond.',
-            'latitude': 27.7120,
-            'longitude': 85.3240,
+            'title': 'Unusual encroachment in local forest border',
+            'description': 'Someone is dumping debris into community forest boundary.',
+            'latitude': 27.786009,
+            'longitude': 85.376823,
         }
         res_others = self.client.post('/api/v1/grievances/submit/', payload_others)
         self.assertEqual(res_others.status_code, status.HTTP_201_CREATED)
@@ -183,14 +166,14 @@ class CGMSCoreSystemTests(TestCase):
     def test_03_postgis_ward_mismatch_detection(self):
         self.client.force_authenticate(user=self.citizen_user)
 
-        # GPS coordinates are inside Ward 1 (lat 27.7120, lng 85.3240),
-        # but citizen manually selects Ward 2 (Lazimpat)!
+        # GPS coordinates are inside Budhanilkantha Ward 1 (lat 27.786009, lng 85.376823),
+        # but citizen manually selects Ward 2!
         payload = {
             'category_id': self.cat_road.id,
             'title': 'Road sinkhole issue',
             'description': 'Discrepant location test report.',
-            'latitude': 27.7120,
-            'longitude': 85.3240,
+            'latitude': 27.786009,
+            'longitude': 85.376823,
             'manual_ward_id': self.ward2.id  # Mismatch!
         }
         res = self.client.post('/api/v1/grievances/submit/', payload)
@@ -203,13 +186,14 @@ class CGMSCoreSystemTests(TestCase):
         self.assertEqual(complaint.detected_ward, self.ward1)
         self.assertEqual(complaint.manual_ward, self.ward2)
 
-        # Also test GPS point falling completely outside municipality boundaries
+        # Also test GPS point falling completely outside Budhanilkantha municipality boundaries
+        # e.g. Naxal / Kathmandu central: lat 27.7120, lng 85.3240
         out_payload = {
             'category_id': self.cat_road.id,
             'title': 'Far outside pin',
             'description': 'Outside municipality boundary test.',
-            'latitude': 28.5000,
-            'longitude': 84.0000,
+            'latitude': 27.7120,
+            'longitude': 85.3240,
         }
         res_out = self.client.post('/api/v1/grievances/submit/', out_payload)
         self.assertEqual(res_out.status_code, status.HTTP_201_CREATED)
@@ -222,13 +206,13 @@ class CGMSCoreSystemTests(TestCase):
     def test_04_duplicate_detection_links_second_complaint(self):
         self.client.force_authenticate(user=self.citizen_user)
 
-        # 1. Primary Complaint
+        # 1. Primary Complaint in Budhanilkantha Ward 1
         res1 = self.client.post('/api/v1/grievances/submit/', {
             'category_id': self.cat_road.id,
             'title': 'Water main break causing massive crater near police station',
-            'description': 'Severe broken water pipe causing huge crater and road collapse near police station on Naxal main road.',
-            'latitude': 27.7120,
-            'longitude': 85.3240,
+            'description': 'Severe broken water pipe causing huge crater and road collapse near police station on Chapali road.',
+            'latitude': 27.786009,
+            'longitude': 85.376823,
             'manual_ward_id': self.ward1.id
         })
         self.assertEqual(res1.status_code, status.HTTP_201_CREATED)
@@ -243,9 +227,9 @@ class CGMSCoreSystemTests(TestCase):
         res2 = self.client.post('/api/v1/grievances/submit/', {
             'category_id': self.cat_road.id,
             'title': 'Crater and broken pipe near police post',
-            'description': 'Severe broken water pipe causing huge crater and road collapse near police station on Naxal main road.',
-            'latitude': 27.7125,
-            'longitude': 85.3245,
+            'description': 'Severe broken water pipe causing huge crater and road collapse near police station on Chapali road.',
+            'latitude': 27.786100,
+            'longitude': 85.376900,
             'manual_ward_id': self.ward1.id
         })
         self.assertEqual(res2.status_code, status.HTTP_201_CREATED)
@@ -452,6 +436,117 @@ class CGMSCoreSystemTests(TestCase):
         res_v6 = self.client.post(verify_url, {'phone': test_phone, 'code': '999999'})
         self.assertEqual(res_v6.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
         self.assertIn("Too many verification attempts", res_v6.data.get('error', ''))
+
+    # -------------------------------------------------------------
+    # Test 11: Real PostGIS detection across all 13 Budhanilkantha wards & outside
+    # -------------------------------------------------------------
+    def test_11_all_13_budhanilkantha_wards_detection_and_outside_boundary(self):
+        """
+        Verify that PostGIS accurately and deterministically identifies every one
+        of the 13 Budhanilkantha wards from real GPS survey coordinates, and correctly
+        flags coordinates outside the municipality for manual review.
+        """
+        self.client.force_authenticate(user=self.citizen_user)
+
+        ward_sample_points = {
+            1: (27.786009, 85.376823),
+            2: (27.771768, 85.374075),
+            3: (27.789293, 85.367773),
+            4: (27.770747, 85.350176),
+            5: (27.793712, 85.355860),
+            6: (27.760340, 85.342374),
+            7: (27.754666, 85.343669),
+            8: (27.751329, 85.352624),
+            9: (27.729302, 85.347976),
+            10: (27.734945, 85.355114),
+            11: (27.742670, 85.368840),
+            12: (27.732589, 85.359729),
+            13: (27.758793, 85.373224),
+        }
+
+        for ward_num, (lat, lng) in ward_sample_points.items():
+            expected_ward = Ward.objects.get(number=ward_num)
+            payload = {
+                'category_id': self.cat_road.id,
+                'title': f'Ward {ward_num} Infrastructure Test Issue',
+                'description': f'GPS point inside Ward {ward_num} survey polygon boundary.',
+                'latitude': lat,
+                'longitude': lng,
+                'manual_ward_id': expected_ward.id
+            }
+            res = self.client.post('/api/v1/grievances/submit/', payload)
+            self.assertEqual(res.status_code, status.HTTP_201_CREATED, f"Submission for Ward {ward_num} failed: {res.data}")
+            c = Complaint.objects.get(id=res.data['id'])
+            self.assertEqual(c.detected_ward, expected_ward, f"Expected detected Ward {ward_num}, got {c.detected_ward}")
+            self.assertEqual(c.effective_ward, expected_ward)
+            self.assertFalse(c.requires_manual_review)
+
+        # Outside coordinate (Naxal, Kathmandu)
+        outside_res = self.client.post('/api/v1/grievances/submit/', {
+            'category_id': self.cat_road.id,
+            'title': 'Outside Kathmandu Point',
+            'description': 'Point located in Naxal outside Budhanilkantha.',
+            'latitude': 27.7120,
+            'longitude': 85.3240,
+        })
+        self.assertEqual(outside_res.status_code, status.HTTP_201_CREATED)
+        c_out = Complaint.objects.get(id=outside_res.data['id'])
+        self.assertTrue(c_out.requires_manual_review)
+        self.assertIn("outside municipality boundaries", c_out.manual_review_reason)
+
+    # -------------------------------------------------------------
+    # Test 12: Byte-for-byte exact delivery of department reply (Direct Words, No AI)
+    # -------------------------------------------------------------
+    def test_12_exact_byte_for_byte_department_reply_delivery(self):
+        """
+        Verify that department replies are preserved and delivered to citizens
+        EXACTLY as written: English, Nepali script, emojis, and linebreaks
+        without any AI simplification or rewriting.
+        """
+        # Create department head user
+        dept_user = User.objects.create_user(
+            username='dept_roads_head_test',
+            password='Password123!',
+            role=User.Role.DEPT_HEAD,
+            department=self.dept_roads,
+            is_staff=True
+        )
+
+        c = Complaint.objects.create(
+            token=Complaint.generate_token(),
+            citizen=self.citizen,
+            category=self.cat_road,
+            department=self.dept_roads,
+            effective_ward=self.ward1,
+            title='Road culvert collapse',
+            description='Culvert collapsed in Ward 1.',
+            status=Complaint.Status.ASSIGNED
+        )
+
+        exact_reply_text = (
+            "नमस्ते,\n"
+            "बूढानीलकण्ठ नगरपालिका वडा नं. १ को सडक मर्मत टोली खटाइएको छ।\n"
+            "Heavy excavator dispatched on site 🚜🛣️. Work will finish by 5 PM.\n"
+            "सम्पर्क: ०१-४३७xxxx"
+        )
+
+        self.client.force_authenticate(user=dept_user)
+        res = self.client.post(f'/api/v1/grievances/{c.id}/add-reply/', {
+            'raw_text': exact_reply_text
+        })
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+
+        reply_log = DepartmentReplyLog.objects.filter(complaint=c).first()
+        self.assertIsNotNone(reply_log)
+        # Byte-for-byte exact equality
+        self.assertEqual(reply_log.raw_text, exact_reply_text)
+
+        # Public tracking page returns exact message
+        self.client.logout()
+        track_res = self.client.get(f'/api/v1/grievances/track/{c.token}/')
+        self.assertEqual(track_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(track_res.data['replies']), 1)
+        self.assertEqual(track_res.data['replies'][0]['message'], exact_reply_text)
 
 
 

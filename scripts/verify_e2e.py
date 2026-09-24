@@ -51,14 +51,17 @@ def verify_all():
     # Step 2: Location Mismatch Submission (GPS pin in Ward 1 vs manual Ward 2)
     # ------------------------------------------------------------------
     print_step("2. Grievance Submission with PostGIS Location Discrepancy")
+    from masterdata.models import Ward
+    ward1 = Ward.objects.get(number=1)
+    ward2 = Ward.objects.get(number=2)
     run_id = int(time.time())
     mismatch_payload = {
         "category_id": 1,  # Road & Pothole
         "title": f"Road depression with ward discrepancy {run_id}",
         "description": f"Large sinkhole appearing on the asphalt roadway with traffic risk ref {run_id}.",
-        "latitude": 27.7120, # Inside Ward 1 (Naxal)
-        "longitude": 85.3240,
-        "manual_ward_id": 2, # Manually picked Ward 2 (Lazimpat) -> Mismatch!
+        "latitude": 27.786009, # Inside Budhanilkantha Ward 1 (Chapadali / Mahankal)
+        "longitude": 85.376823,
+        "manual_ward_id": ward2.id, # Manually picked Ward 2 (Bhangal) -> Mismatch!
     }
     mismatch_res = requests.post(f"{BASE_URL}/grievances/submit/", json=mismatch_payload, headers=cit_headers)
     print(f"Mismatch submission response: {mismatch_res.status_code}, {mismatch_res.json()}")
@@ -71,14 +74,14 @@ def verify_all():
     # Step 3: Normal Submission with Correct Routing
     # ------------------------------------------------------------------
     print_step("3. Normal Grievance Submission -> Deterministic Rule-Based Routing")
-    elec_desc = f"Fallen high-voltage transmission cable sparking near public school gate on Lazimpat main road causing severe electrocution hazard {run_id}."
+    elec_desc = f"Fallen high-voltage transmission cable sparking near public school gate on Bhangal main road causing severe electrocution hazard {run_id}."
     normal_payload = {
         "category_id": 3, # Electricity Damage (Default Dept: Energy & Electrical, Priority: CRITICAL, SLA: 12h)
         "title": f"Fallen sparking electrical cable {run_id}",
         "description": elec_desc,
-        "latitude": 27.7220, # Inside Ward 2 (Lazimpat)
-        "longitude": 85.3200,
-        "manual_ward_id": 2, # Matching Ward 2!
+        "latitude": 27.771768, # Inside Budhanilkantha Ward 2 (Bhangal)
+        "longitude": 85.374075,
+        "manual_ward_id": ward2.id, # Matching Ward 2!
     }
     normal_res = requests.post(f"{BASE_URL}/grievances/submit/", json=normal_payload, headers=cit_headers)
     print(f"Normal submission response: {normal_res.status_code}, {normal_res.json()}")
@@ -98,9 +101,9 @@ def verify_all():
         "category_id": 3, # Same Electricity Damage category
         "title": f"Live wire sparking on street {run_id}",
         "description": elec_desc, # Identical description within same ward & category!
-        "latitude": 27.7222, # Same Ward 2 area
-        "longitude": 85.3205,
-        "manual_ward_id": 2,
+        "latitude": 27.771800, # Same Ward 2 area
+        "longitude": 85.374100,
+        "manual_ward_id": ward2.id,
     }
     dup_res = requests.post(f"{BASE_URL}/grievances/submit/", json=duplicate_payload, headers=cit_headers)
     print(f"Duplicate submission response: {dup_res.status_code}, {dup_res.json()}")
@@ -131,7 +134,7 @@ def verify_all():
     reply_res = requests.post(f"{BASE_URL}/grievances/{primary_id}/add-reply/", json=reply_payload, headers=dept_headers)
     print(f"Department Reply response: {reply_res.status_code}, {reply_res.json()}")
     assert reply_res.status_code == 201, "Dept reply failed"
-    print("SUCCESS: Department reply logged. Celery AI text simplification task queued.")
+    print("SUCCESS: Department reply logged. Raw text delivered byte-for-byte (No AI simplification).")
 
     # Department updates status to RESOLVED
     status_update_payload = {
@@ -154,8 +157,11 @@ def verify_all():
     assert track_res.json()["status"] == "RESOLVED"
     assert track_res.json()["can_reopen"] is True, "Expected can_reopen to be True"
     assert track_res.json()["reopen_window_days_remaining"] > 0
-    print(f"Replies visible to citizen: {len(track_res.json().get('replies', []))}")
-    print(f"SUCCESS: Citizen tracking shows RESOLVED status and reopen window is active.")
+    replies = track_res.json().get('replies', [])
+    assert len(replies) > 0
+    assert replies[0]["message"] == reply_payload["raw_text"], "Expected byte-for-byte exact raw text"
+    print(f"Replies visible to citizen: {len(replies)}")
+    print(f"SUCCESS: Citizen tracking shows RESOLVED status and exact raw text delivered byte-for-byte.")
 
     # ------------------------------------------------------------------
     # Step 7: Citizen Reopening Resolved Complaint within Window
@@ -294,14 +300,15 @@ def verify_all():
     print(f"Staff Dashboard (port 5174) response: {staff_dash_res.status_code}")
     assert staff_dash_res.status_code == 200
     # ------------------------------------------------------------------
-    # Step 12: Municipal Configuration & Placeholder Wards Status
+    # Step 12: Municipal Configuration & Real Budhanilkantha Wards Status
     # ------------------------------------------------------------------
-    print_step("12. Masterdata Status & Placeholder Wards Flag Check")
+    print_step("12. Masterdata Status & Real Budhanilkantha Wards Check")
     status_res = requests.get(f"{BASE_URL}/config-status/")
     print(f"Config status response: {status_res.status_code}, {status_res.json()}")
     assert status_res.status_code == 200
     assert "wards_are_placeholder" in status_res.json()
-    print("SUCCESS: Config status endpoint properly reports WARDS_ARE_PLACEHOLDER state.")
+    assert status_res.json()["wards_are_placeholder"] is False, "Expected real Budhanilkantha wards, not placeholder"
+    print("SUCCESS: Config status endpoint properly reports WARDS_ARE_PLACEHOLDER=False for Budhanilkantha Municipality.")
 
     # ------------------------------------------------------------------
     # Step 13: WhatsApp Cloud API Inbound Webhook & Template Architecture
@@ -347,7 +354,7 @@ def verify_all():
                                     "id": f"wamid.LIVE_TEST_{run_id}",
                                     "timestamp": str(int(time.time())),
                                     "text": {
-                                        "body": f"Field repair team dispatched to replace line insulator ref {run_id}."
+                                        "body": f"Field repair team dispatched to replace line insulator for {primary_token} ref {run_id}."
                                     },
                                     "type": "text"
                                 }
@@ -380,7 +387,7 @@ def verify_all():
     print(f"Webhook Inbound Reply response: {valid_webhook_res.status_code}, {valid_webhook_res.json()}")
     assert valid_webhook_res.status_code == 200
     assert valid_webhook_res.json()["processed_replies"] >= 1
-    print("SUCCESS: Webhook ingested inbound WhatsApp department reply and triggered Celery AI simplification.")
+    print("SUCCESS: Webhook ingested inbound WhatsApp department reply and triggered Celery exact-text dispatch.")
 
     # Unregistered phone number handled safely
     unregistered_payload = {
@@ -415,8 +422,14 @@ def verify_all():
     print("SUCCESS: Webhook gracefully dropped unmatched phone sender without error.")
 
     # 2b. Native Meta Swipe-to-Reply Context.id Matching Verification
+    from grievances.models import OutboundWhatsAppMessage
     test_wamid = f"wamid.TEST_SWIPE_{run_id}"
     Complaint.objects.filter(id=primary_id).update(department_notification_wamid=test_wamid)
+    OutboundWhatsAppMessage.objects.create(
+        wamid=test_wamid,
+        complaint_id=primary_id,
+        message_type="DEPARTMENT_NOTIFICATION"
+    )
     swipe_payload = {
         "object": "whatsapp_business_account",
         "entry": [
@@ -543,8 +556,75 @@ def verify_all():
     assert err_log.channel_attempted == NotificationLog.Channel.SMS
     print("SUCCESS: Malformed phone numbers pre-validated and rejected with Sparrow error code 1011.")
 
+    # ------------------------------------------------------------------
+    # Step 15: Cross-Department Token Rejection & Super Admin Assignment
+    # ------------------------------------------------------------------
+    print_step("15. Complaint Isolation, Cross-Department Rejection & Super Admin Assignment")
+    from notifications.models import UnmatchedWhatsAppReply
+
+    # 1. Foreign Department Token: Energy Dept Head replies with Road & Pothole token
+    road_complaint = Complaint.objects.get(id=mismatch_res.json()["id"])
+    foreign_dept_payload = {
+        "object": "whatsapp_business_account",
+        "entry": [
+            {
+                "changes": [
+                    {
+                        "value": {
+                            "messaging_product": "whatsapp",
+                            "messages": [
+                                {
+                                    "from": "9779843333333",  # Energy Dept Head
+                                    "id": f"wamid.FOREIGN_DEPT_{run_id}",
+                                    "timestamp": str(int(time.time())),
+                                    "text": {
+                                        "body": f"Regarding grievance {road_complaint.token}: we do not handle road potholes."
+                                    },
+                                    "type": "text"
+                                }
+                            ]
+                        },
+                        "field": "messages"
+                    }
+                ]
+            }
+        ]
+    }
+    f_body = json.dumps(foreign_dept_payload).encode('utf-8')
+    f_sig = "sha256=" + hmac.new(app_secret.encode('utf-8'), f_body, hashlib.sha256).hexdigest()
+    f_res = requests.post(
+        f"{BASE_URL}/notifications/whatsapp/webhook/",
+        data=f_body,
+        headers={"Content-Type": "application/json", "X-Hub-Signature-256": f_sig}
+    )
+    assert f_res.status_code == 200
+    assert f_res.json()["unmatched_senders"] >= 1
+    unmatched_rec = UnmatchedWhatsAppReply.objects.filter(wamid=f"wamid.FOREIGN_DEPT_{run_id}").first()
+    assert unmatched_rec is not None, "Expected cross-department reply to be saved to UnmatchedWhatsAppReply"
+    assert unmatched_rec.status == UnmatchedWhatsAppReply.Status.PENDING
+    print(f"SUCCESS: Cross-department token rejected and stored in UnmatchedWhatsAppReply (ID #{unmatched_rec.id}).")
+
+    # 2. Super Admin views unmatched replies list via REST API
+    unmatched_list_res = requests.get(f"{BASE_URL}/notifications/unmatched-replies/", headers=admin_headers)
+    assert unmatched_list_res.status_code == 200
+    assert any(item["id"] == unmatched_rec.id for item in unmatched_list_res.json())
+    print("SUCCESS: Super Admin successfully retrieved pending unmatched WhatsApp replies.")
+
+    # 3. Super Admin manually assigns unmatched reply to a complaint
+    assign_res = requests.post(
+        f"{BASE_URL}/notifications/unmatched-replies/{unmatched_rec.id}/assign/",
+        json={"complaint_id": primary_id},
+        headers=admin_headers
+    )
+    assert assign_res.status_code == 200
+    assert assign_res.json()["status"] == "assigned"
+    unmatched_rec.refresh_from_db()
+    assert unmatched_rec.status == UnmatchedWhatsAppReply.Status.ASSIGNED
+    assert unmatched_rec.matched_complaint_id == primary_id
+    print(f"SUCCESS: Super Admin assigned unmatched reply to complaint {primary_token}.")
+
     print("\n" + "="*70)
-    print("ALL 14 END-TO-END VERIFICATION CHECKS PASSED SUCCESSFULLY!")
+    print("ALL 15 END-TO-END VERIFICATION CHECKS PASSED SUCCESSFULLY!")
     print("="*70 + "\n")
 
 if __name__ == "__main__":

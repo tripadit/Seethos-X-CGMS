@@ -1,6 +1,8 @@
 import os
+import json
+from pathlib import Path
 from django.core.management.base import BaseCommand
-from django.contrib.gis.geos import Polygon
+from django.contrib.gis.geos import GEOSGeometry, Polygon
 from authentication.models import User, Citizen
 from masterdata.models import Ward, Department, Category
 
@@ -9,91 +11,31 @@ class Command(BaseCommand):
     help = "Seeds standard Wards, Departments, 8 Categories, and initial Staff & Citizen accounts."
 
     def handle(self, *args, **options):
-        self.stdout.write("Seeding Kathmandu Metropolitan Wards...")
+        self.stdout.write("Seeding Budhanilkantha Municipality Wards...")
         
-        # Kathmandu Wards with representative bounding polygons
-        wards_data = [
-            {
-                'number': 1,
-                'name': 'Naxal / Kamal Pokhari',
-                'coords': [
-                    (85.3200, 27.7080),
-                    (85.3300, 27.7080),
-                    (85.3300, 27.7180),
-                    (85.3200, 27.7180),
-                    (85.3200, 27.7080),
-                ]
-            },
-            {
-                'number': 2,
-                'name': 'Lazimpat',
-                'coords': [
-                    (85.3150, 27.7181),
-                    (85.3250, 27.7181),
-                    (85.3250, 27.7280),
-                    (85.3150, 27.7280),
-                    (85.3150, 27.7181),
-                ]
-            },
-            {
-                'number': 3,
-                'name': 'Maharajgunj',
-                'coords': [
-                    (85.3251, 27.7281),
-                    (85.3380, 27.7281),
-                    (85.3380, 27.7400),
-                    (85.3251, 27.7400),
-                    (85.3251, 27.7281),
-                ]
-            },
-            {
-                'number': 4,
-                'name': 'Baluwatar',
-                'coords': [
-                    (85.3251, 27.7181),
-                    (85.3380, 27.7181),
-                    (85.3380, 27.7280),
-                    (85.3251, 27.7280),
-                    (85.3251, 27.7181),
-                ]
-            },
-            {
-                'number': 5,
-                'name': 'Tangal / Handigaun',
-                'coords': [
-                    (85.3301, 27.7080),
-                    (85.3450, 27.7080),
-                    (85.3450, 27.7180),
-                    (85.3301, 27.7180),
-                    (85.3301, 27.7080),
-                ]
-            },
-            {
-                'number': 6,
-                'name': 'Boudha / Chabahil',
-                'coords': [
-                    (85.3451, 27.7150),
-                    (85.3650, 27.7150),
-                    (85.3650, 27.7300),
-                    (85.3451, 27.7300),
-                    (85.3451, 27.7150),
-                ]
-            },
-        ]
-
+        geojson_path = Path(__file__).resolve().parent.parent.parent / 'data' / 'budhanilkantha_wards.geojson'
         created_wards = {}
-        for w in wards_data:
-            poly = Polygon(w['coords'])
-            ward_obj, _ = Ward.objects.update_or_create(
-                number=w['number'],
-                defaults={
-                    'name': w['name'],
-                    'municipality_name': 'Kathmandu Metropolitan City',
-                    'boundary': poly
-                }
-            )
-            created_wards[w['number']] = ward_obj
-            self.stdout.write(f"  - Ward {ward_obj.number}: {ward_obj.name}")
+        if geojson_path.exists():
+            with open(geojson_path, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            for feat in data.get('features', []):
+                w_no = feat['properties']['ward_no']
+                w_name = feat['properties'].get('name', f"Ward {w_no}")
+                geom = GEOSGeometry(json.dumps(feat['geometry']))
+                if geom.geom_type == 'MultiPolygon' and len(geom) == 1:
+                    geom = geom[0]
+                ward_obj, _ = Ward.objects.update_or_create(
+                    number=w_no,
+                    defaults={
+                        'name': w_name,
+                        'municipality_name': 'Budhanilkantha Municipality',
+                        'boundary': geom
+                    }
+                )
+                created_wards[w_no] = ward_obj
+                self.stdout.write(f"  - Ward {ward_obj.number}: {ward_obj.name}")
+        else:
+            self.stdout.write(self.style.WARNING(f"Ward boundary file not found at {geojson_path}."))
 
         self.stdout.write("Seeding Municipal Departments...")
         departments_data = [
@@ -283,7 +225,7 @@ class Command(BaseCommand):
             defaults={
                 'first_name': 'Municipal',
                 'last_name': 'SuperAdmin',
-                'email': 'admin@kathmandu.gov.np',
+                'email': 'admin@example.com',  # Placeholder email - configure with official municipal domain before launch
                 'phone': '+9779800000000',
                 'role': User.Role.SUPER_ADMIN,
                 'is_staff': True,

@@ -1,5 +1,5 @@
 # Citizen Grievance Management System (CGMS)
-**Kathmandu Metropolitan City Municipal Grievance Redressal & Operations Infrastructure**
+**Budhanilkantha Municipality Municipal Grievance Redressal & Operations Infrastructure**
 
 ---
 
@@ -8,11 +8,11 @@
 The **Citizen Grievance Management System (CGMS)** is a rule-based municipal platform serving three distinct user-facing surfaces backed by a single PostGIS-enabled PostgreSQL database and asynchronous task execution infrastructure:
 
 1. **Citizen Portal (`citizen-portal/` on port 5173)**:
-   - Mobile-first, civic-grade interface built with React, Vite, and Tailwind CSS.
+   - Mobile-first, civic-grade interface built with React, Vite, Tailwind CSS, and Leaflet + OpenStreetMap interactive road maps.
    - Secure phone OTP authentication yielding JWT sessions.
-   - Grievance submission with dual location support: PostGIS point-in-polygon automatic ward lookup and manual ward fallback.
+   - Grievance submission with interactive map pin-drop and automatic PostGIS polygon ward detection within Budhanilkantha Municipality boundaries.
    - Real-time grievance tracking via human-readable tokens (`CGMS-2026-XXXXXX`).
-   - Plain-language status updates synthesized from departmental responses.
+   - Direct status updates relaying departmental responses byte-for-byte without AI rewording.
    - Administrative grievance reopening (configurable 7-day window) and citizen satisfaction ratings.
    - English / Nepali bilingual language toggle.
 
@@ -155,7 +155,7 @@ As mandated by design specifications, only external third-party communication pr
    - Configurable success/failure toggle via `MOCK_SMS_SUCCESS`.
    - Activated automatically as the real fallback when WhatsApp delivery fails.
 3. **Ward Polygon Boundaries**:
-   - Realistic representative polygons for Kathmandu Wards 1 through 6 are seeded in `masterdata/management/commands/seed_data.py`. Official surveyed GIS shapefiles for all 32 Kathmandu Metropolitan City wards should be imported via GeoDjango LayerMapping before final municipality rollout.
+   - Official surveyed GIS boundaries for all 13 Budhanilkantha Municipality wards are imported from OpenStreetMap (OSM) administrative boundary relations (Relation 12394681 for Budhanilkantha Municipality, and Relations 16108902, 16108898, 16108901, 16108899, 16108900, 16108895, 16108894, 16108896, 16108890, 16108891, 16108893, 16108892, 16108897 for Wards 1 through 13). Extracted and verified on 2026-09-24 (`WARDS_ARE_PLACEHOLDER=false`).
 
 **Everything else is genuinely implemented and fully functional**, including:
 - Real PostGIS spatial queries (`Ward.objects.filter(boundary__contains=point)`).

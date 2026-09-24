@@ -29,6 +29,15 @@ export default function SuperAdminDashboard({ activeSubTab }) {
   const [loading, setLoading] = useState(false);
   const [wardsArePlaceholder, setWardsArePlaceholder] = useState(false);
 
+  // Unmatched WhatsApp Replies State
+  const [unmatchedReplies, setUnmatchedReplies] = useState([]);
+  const [unmatchedStatusFilter, setUnmatchedStatusFilter] = useState('PENDING');
+  const [unmatchedLoading, setUnmatchedLoading] = useState(false);
+  const [assignModalOpen, setAssignModalOpen] = useState(false);
+  const [selectedUnmatched, setSelectedUnmatched] = useState(null);
+  const [assignComplaintId, setAssignComplaintId] = useState('');
+  const [assigning, setAssigning] = useState(false);
+
   useEffect(() => {
     apiClient.get('/config-status/')
       .then(res => {
@@ -121,13 +130,51 @@ export default function SuperAdminDashboard({ activeSubTab }) {
     }
   };
 
+  const fetchUnmatchedReplies = async () => {
+    setUnmatchedLoading(true);
+    try {
+      const res = await apiClient.get('/notifications/unmatched-replies/', {
+        params: { status: unmatchedStatusFilter }
+      });
+      setUnmatchedReplies(res.data);
+    } catch (e) {
+      console.error('Failed to load unmatched WhatsApp replies:', e);
+    } finally {
+      setUnmatchedLoading(false);
+    }
+  };
+
+  const handleAssignUnmatched = async (e) => {
+    e.preventDefault();
+    if (!selectedUnmatched || !assignComplaintId) return;
+    setAssigning(true);
+    try {
+      await apiClient.post(`/notifications/unmatched-replies/${selectedUnmatched.id}/assign/`, {
+        complaint_id: Number(assignComplaintId)
+      });
+      alert('Unmatched reply successfully assigned to complaint and dispatched to citizen.');
+      setAssignModalOpen(false);
+      setSelectedUnmatched(null);
+      setAssignComplaintId('');
+      fetchUnmatchedReplies();
+      fetchAllData();
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to assign unmatched reply.');
+    } finally {
+      setAssigning(false);
+    }
+  };
+
   useEffect(() => {
     if (activeSubTab === 'notifications') {
       fetchNotificationLogs();
+    } else if (activeSubTab === 'unmatched') {
+      fetchUnmatchedReplies();
+      fetchAllData();
     } else {
       fetchAllData();
     }
-  }, [activeSubTab, statusFilter, deptFilter, wardFilter, manualReviewFilter, breachedFilter]);
+  }, [activeSubTab, statusFilter, deptFilter, wardFilter, manualReviewFilter, breachedFilter, unmatchedStatusFilter]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -247,7 +294,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
               <span className="bg-amber-200 text-amber-900 text-[10px] px-2 py-0.5 rounded font-mono font-bold">WARDS_ARE_PLACEHOLDER = TRUE</span>
             </div>
             <p className="text-amber-800">
-              The currently active 6 ward boundaries in the database are illustrative bounding boxes around Kathmandu, not official Budhanilkantha Municipality survey boundaries. GPS point-in-polygon routing operates deterministically, but accuracy is illustrative until official survey boundaries are imported.
+              The currently active ward boundaries in the database are placeholder bounding boxes, not official Budhanilkantha Municipality survey boundaries. GPS point-in-polygon routing operates deterministically, but accuracy is illustrative until official survey boundaries are imported.
             </p>
             <p className="text-amber-700 font-mono text-[11px]">
               To import official survey boundaries: <span className="bg-white px-1.5 py-0.5 rounded border border-amber-200 text-slate-800">python manage.py import_ward_boundaries &lt;path_to_boundaries.geojson&gt;</span>
@@ -635,6 +682,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                   <th className="py-3 px-4">Channel Attempted</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4">Fallback Used</th>
+                  <th className="py-3 px-4">SMS Parts</th>
                   <th className="py-3 px-4">Message Summary</th>
                   <th className="py-3 px-4">Timestamp</th>
                 </tr>
@@ -662,6 +710,9 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                         <span className="text-slate-400">NO</span>
                       )}
                     </td>
+                    <td className="py-3 px-4 font-mono text-[11px] text-slate-700">
+                      {log.sms_parts ? `${log.sms_parts} seg` : '—'}
+                    </td>
                     <td className="py-3 px-4 text-slate-600 line-clamp-1 max-w-xs">{log.content}</td>
                     <td className="py-3 px-4 text-slate-500 font-mono text-[11px]">
                       {log.created_at?.slice(0, 19).replace('T', ' ')}
@@ -670,6 +721,110 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Tab 5: Unmatched WhatsApp Replies */}
+      {activeSubTab === 'unmatched' && (
+        <div className="space-y-6">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-4 border-b border-slate-200">
+            <div>
+              <h2 className="text-2xl font-serif-civic font-bold text-[#14273E]">
+                Unmatched WhatsApp Replies
+              </h2>
+              <p className="text-xs text-slate-500">
+                Inbound WhatsApp messages from department heads that could not be automatically matched to a complaint (e.g. multiple open grievances, invalid token, or token from another department).
+              </p>
+            </div>
+
+            <div className="flex items-center space-x-3">
+              <select
+                value={unmatchedStatusFilter}
+                onChange={(e) => setUnmatchedStatusFilter(e.target.value)}
+                className="px-2.5 py-1.5 border border-slate-300 rounded text-xs bg-white font-medium text-slate-700"
+              >
+                <option value="PENDING">Pending Assignment</option>
+                <option value="ALL">All Statuses</option>
+                <option value="ASSIGNED">Already Assigned</option>
+              </select>
+
+              <button
+                onClick={fetchUnmatchedReplies}
+                className="flex items-center space-x-1.5 px-3 py-1.5 bg-white border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-lg border border-[#D5D0C7] shadow-xs overflow-hidden">
+            {unmatchedLoading ? (
+              <div className="p-8 text-center text-xs text-slate-500">Loading unmatched replies...</div>
+            ) : unmatchedReplies.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">
+                No unmatched replies found for the selected filter.
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
+                    <th className="py-3 px-4">ID</th>
+                    <th className="py-3 px-4">Department</th>
+                    <th className="py-3 px-4">Sender Phone</th>
+                    <th className="py-3 px-4">Reply Content</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4">Assigned To</th>
+                    <th className="py-3 px-4">Received At</th>
+                    <th className="py-3 px-4">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {unmatchedReplies.map((reply) => (
+                    <tr key={reply.id} className="hover:bg-slate-50">
+                      <td className="py-3 px-4 font-mono font-bold text-slate-900">#{reply.id}</td>
+                      <td className="py-3 px-4 font-semibold text-slate-800">
+                        {reply.department_name || 'Unknown Department'}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-slate-600">{reply.sender_phone}</td>
+                      <td className="py-3 px-4 text-slate-800 max-w-sm whitespace-pre-wrap">{reply.raw_text}</td>
+                      <td className="py-3 px-4">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          reply.status === 'ASSIGNED'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}>
+                          {reply.status}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 font-mono font-bold text-slate-700">
+                        {reply.matched_complaint_token || '—'}
+                      </td>
+                      <td className="py-3 px-4 text-slate-500 font-mono text-[11px]">
+                        {reply.created_at?.slice(0, 16).replace('T', ' ')}
+                      </td>
+                      <td className="py-3 px-4">
+                        {reply.status === 'PENDING' ? (
+                          <button
+                            onClick={() => {
+                              setSelectedUnmatched(reply);
+                              setAssignComplaintId('');
+                              setAssignModalOpen(true);
+                            }}
+                            className="px-2.5 py-1 bg-[#14273E] hover:bg-[#0E1E31] text-white rounded text-[11px] font-semibold transition-colors"
+                          >
+                            Assign to Grievance
+                          </button>
+                        ) : (
+                          <span className="text-slate-400 text-[11px]">Completed</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         </div>
       )}
@@ -975,6 +1130,94 @@ export default function SuperAdminDashboard({ activeSubTab }) {
               >
                 Save Category Rules
               </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Assign Unmatched Reply Modal */}
+      {assignModalOpen && selectedUnmatched && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-lg w-full border border-[#D5D0C7] overflow-hidden">
+            <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between">
+              <div>
+                <span className="text-[10px] text-slate-400 uppercase tracking-wider">Super Admin Assignment</span>
+                <h3 className="text-base font-serif-civic font-bold">Assign WhatsApp Reply to Grievance</h3>
+              </div>
+              <button onClick={() => setAssignModalOpen(false)} className="text-slate-400 hover:text-white p-1">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleAssignUnmatched} className="p-6 space-y-4 text-xs">
+              <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded leading-relaxed">
+                <strong>Attention:</strong> Assigning this reply will log it as the department's official response and dispatch the raw text directly to the citizen via WhatsApp/SMS fallback.
+              </div>
+
+              <div className="bg-slate-50 p-3 rounded border border-slate-200 space-y-1">
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-semibold">Department:</span>
+                  <span className="font-bold text-slate-800">{selectedUnmatched.department_name || 'Unknown'}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 font-semibold">Sender Phone:</span>
+                  <span className="font-mono text-slate-700">{selectedUnmatched.sender_phone}</span>
+                </div>
+                <div className="pt-2 border-t border-slate-200 mt-2">
+                  <span className="text-slate-500 font-semibold block mb-1">Reply Message Content:</span>
+                  <p className="text-slate-800 bg-white p-2.5 rounded border border-slate-300 font-mono text-[11px] whitespace-pre-wrap">
+                    "{selectedUnmatched.raw_text}"
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  Select Target Complaint <span className="text-red-500">*</span>
+                </label>
+                <select
+                  value={assignComplaintId}
+                  onChange={(e) => setAssignComplaintId(e.target.value)}
+                  className="w-full px-2.5 py-2 border border-slate-300 rounded bg-white text-xs"
+                  required
+                >
+                  <option value="">Select target grievance ticket...</option>
+                  {complaints
+                    .filter((c) => {
+                      if (!selectedUnmatched.department_id) return true;
+                      return c.department === selectedUnmatched.department_id || c.department_name === selectedUnmatched.department_name;
+                    })
+                    .map((c) => (
+                      <option key={c.id} value={c.id}>
+                        [{c.token}] {c.title} ({c.status})
+                      </option>
+                    ))}
+                  <optgroup label="All Municipal Complaints">
+                    {complaints.map((c) => (
+                      <option key={`all-${c.id}`} value={c.id}>
+                        [{c.token}] {c.title} — {c.department_name} ({c.status})
+                      </option>
+                    ))}
+                  </optgroup>
+                </select>
+              </div>
+
+              <div className="pt-2 flex space-x-2">
+                <button
+                  type="button"
+                  onClick={() => setAssignModalOpen(false)}
+                  className="w-1/3 py-2 px-3 bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold rounded transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={assigning}
+                  className="w-2/3 py-2 px-4 bg-[#14273E] hover:bg-[#0E1E31] text-white font-semibold rounded shadow-sm transition-colors disabled:opacity-50"
+                >
+                  {assigning ? 'Assigning...' : 'Confirm Assignment & Deliver'}
+                </button>
+              </div>
             </form>
           </div>
         </div>

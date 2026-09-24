@@ -10,8 +10,8 @@ from rest_framework import status
 
 from authentication.models import User, Citizen
 from masterdata.models import Ward, Department, Category
-from grievances.models import Complaint, DepartmentReplyLog
-from notifications.models import NotificationLog
+from grievances.models import Complaint, DepartmentReplyLog, OutboundWhatsAppMessage
+from notifications.models import NotificationLog, UnmatchedWhatsAppReply
 from notifications.tasks import send_notification_task
 from notifications.services.whatsapp_service import (
     normalize_phone_number,
@@ -23,6 +23,7 @@ from notifications.services.sms_email_service import (
     normalize_sparrow_phone,
     send_sparrow_sms,
     check_sparrow_sms_credit,
+    calculate_sms_parts,
     SPARROW_ERROR_MESSAGES
 )
 
@@ -33,13 +34,14 @@ class WhatsAppIntegrationTests(TestCase):
         # Seed Ward
         self.ward = Ward.objects.create(
             number=1,
-            name='Naxal',
+            name='Budhanilkantha Ward 1',
+            municipality_name='Budhanilkantha Municipality',
             boundary=Polygon([
-                (85.3200, 27.7080),
-                (85.3300, 27.7080),
-                (85.3300, 27.7180),
-                (85.3200, 27.7180),
-                (85.3200, 27.7080),
+                (85.3700, 27.7800),
+                (85.3800, 27.7800),
+                (85.3800, 27.7900),
+                (85.3700, 27.7900),
+                (85.3700, 27.7800),
             ])
         )
 
@@ -580,6 +582,252 @@ class WhatsAppIntegrationTests(TestCase):
         log = NotificationLog.objects.get(id=res['log_id'])
         self.assertEqual(log.whatsapp_message_id, res['message_id'])
 
+    # -------------------------------------------------------------
+    # 13. Swipe-to-reply reminder matching via OutboundWhatsAppMessage
+    # -------------------------------------------------------------
+    @override_settings(WHATSAPP_APP_SECRET='test_meta_app_secret_999')
+    def test_13_swipe_reply_reminder_matching_via_outbound_whatsapp_message(self):
+        url = '/api/v1/notifications/whatsapp/webhook/'
+
+        # Dept reminder message dispatched
+        reminder_wamid = "wamid.REMINDER_MSG_001"
+        OutboundWhatsAppMessage.objects.create(
+            wamid=reminder_wamid,
+            complaint=self.complaint,
+            recipient=self.dept.head_phone,
+            message_type='DEPT_REPLY_REMINDER'
+        )
+
+        # Department head swipe-replies to the reminder message
+        payload = {
+            "object": "whatsapp_business_account",
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "messaging_product": "whatsapp",
+                                "messages": [
+                                    {
+                                        "from": "9779841111111",
+                                        "id": "wamid.INBOUND_FROM_REMINDER",
+                                        "timestamp": "1727084000",
+                                        "text": {"body": "Work is in progress, crew on site."},
+                                        "type": "text",
+                                        "context": {
+                                            "from": "10987654321",
+                                            "id": reminder_wamid
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+        body_bytes = json.dumps(payload).encode('utf-8')
+        sig = 'sha256=' + hmac.new(b'test_meta_app_secret_999', body_bytes, hashlib.sha256).hexdigest()
+
+        resp = self.client.post(url, data=body_bytes, content_type='application/json', HTTP_X_HUB_SIGNATURE_256=sig)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data['processed_replies'], 1)
+
+        reply = DepartmentReplyLog.objects.filter(complaint=self.complaint).first()
+        self.assertIsNotNone(reply)
+        self.assertEqual(reply.raw_text, "Work is in progress, crew on site.")
+
+    # -------------------------------------------------------------
+    # 14. Token from another department rejected & stored as unmatched
+    # -------------------------------------------------------------
+    @override_settings(WHATSAPP_APP_SECRET='test_meta_app_secret_999')
+    @patch('notifications.tasks.send_notification_task.delay')
+    def test_14_token_from_other_department_rejected_and_stored_unmatched(self, mock_send):
+        url = '/api/v1/notifications/whatsapp/webhook/'
+
+        # Another department (Water Department)
+        dept_water = Department.objects.create(
+            name='Department of Water Supply',
+            code='DEPT_WATER_TEST',
+            head_phone='+9779842222222',
+            is_active=True
+        )
+        complaint_water = Complaint.objects.create(
+            token='CGMS-2026-WATER01',
+            citizen=self.citizen,
+            category=self.category,
+            department=dept_water,
+            detected_ward=self.ward,
+            title='Water leak',
+            description='Pipe broken',
+            status=Complaint.Status.ASSIGNED
+        )
+
+        # Head of Roads sends message quoting Water dept's token
+        payload = {
+            "object": "whatsapp_business_account",
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "messaging_product": "whatsapp",
+                                "messages": [
+                                    {
+                                        "from": "9779841111111",  # Roads head
+                                        "id": "wamid.INBOUND_WRONG_TOKEN",
+                                        "timestamp": "1727084100",
+                                        "text": {"body": "Regarding ticket CGMS-2026-WATER01, not our jurisdiction."},
+                                        "type": "text"
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+        body_bytes = json.dumps(payload).encode('utf-8')
+        sig = 'sha256=' + hmac.new(b'test_meta_app_secret_999', body_bytes, hashlib.sha256).hexdigest()
+
+        resp = self.client.post(url, data=body_bytes, content_type='application/json', HTTP_X_HUB_SIGNATURE_256=sig)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+
+        # Must NOT attach reply to water complaint or roads complaint
+        self.assertFalse(DepartmentReplyLog.objects.filter(raw_text__contains="not our jurisdiction").exists())
+
+        # Must create UnmatchedWhatsAppReply record
+        unmatched = UnmatchedWhatsAppReply.objects.filter(wamid='wamid.INBOUND_WRONG_TOKEN').first()
+        self.assertIsNotNone(unmatched)
+        self.assertEqual(unmatched.status, UnmatchedWhatsAppReply.Status.PENDING)
+        self.assertEqual(unmatched.department, self.dept)
+
+        # Clarification notification must be dispatched
+        mock_send.assert_called_once()
+        self.assertEqual(mock_send.call_args[1]['message_type'], 'CLARIFICATION_REQUEST')
+        self.assertIn("not assigned to your department", mock_send.call_args[1]['content'])
+
+    # -------------------------------------------------------------
+    # 15. Ambiguous reply with 3 open tickets sends clarification
+    # -------------------------------------------------------------
+    @override_settings(WHATSAPP_APP_SECRET='test_meta_app_secret_999')
+    @patch('notifications.tasks.send_notification_task.delay')
+    def test_15_ambiguous_reply_with_three_open_tickets_sends_clarification(self, mock_send):
+        url = '/api/v1/notifications/whatsapp/webhook/'
+
+        # Create two more open complaints for self.dept (total 3 open)
+        c2 = Complaint.objects.create(
+            token='CGMS-2026-OPEN02',
+            citizen=self.citizen,
+            category=self.category,
+            department=self.dept,
+            detected_ward=self.ward,
+            title='Second open road work',
+            description='Second open complaint',
+            status=Complaint.Status.ASSIGNED
+        )
+        c3 = Complaint.objects.create(
+            token='CGMS-2026-OPEN03',
+            citizen=self.citizen,
+            category=self.category,
+            department=self.dept,
+            detected_ward=self.ward,
+            title='Third open road work',
+            description='Third open complaint',
+            status=Complaint.Status.IN_PROGRESS
+        )
+
+        # Dept head sends plain message without token and without swipe
+        payload = {
+            "object": "whatsapp_business_account",
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "messaging_product": "whatsapp",
+                                "messages": [
+                                    {
+                                        "from": "9779841111111",
+                                        "id": "wamid.INBOUND_AMBIGUOUS_3",
+                                        "timestamp": "1727084200",
+                                        "text": {"body": "Site inspection done, rolling out asphalt now."},
+                                        "type": "text"
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+        body_bytes = json.dumps(payload).encode('utf-8')
+        sig = 'sha256=' + hmac.new(b'test_meta_app_secret_999', body_bytes, hashlib.sha256).hexdigest()
+
+        resp = self.client.post(url, data=body_bytes, content_type='application/json', HTTP_X_HUB_SIGNATURE_256=sig)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+
+        # No reply attached because 3 open complaints exist
+        self.assertFalse(DepartmentReplyLog.objects.filter(raw_text__contains="rolling out asphalt").exists())
+
+        # UnmatchedWhatsAppReply record created
+        unmatched = UnmatchedWhatsAppReply.objects.filter(wamid='wamid.INBOUND_AMBIGUOUS_3').first()
+        self.assertIsNotNone(unmatched)
+        self.assertEqual(unmatched.status, UnmatchedWhatsAppReply.Status.PENDING)
+
+        # Clarification message dispatched with ticket summaries
+        mock_send.assert_called_once()
+        clarify_content = mock_send.call_args[1]['content']
+        self.assertIn("couldn't tell which complaint this reply is for", clarify_content)
+        self.assertIn(self.complaint.token, clarify_content)
+        self.assertIn(c2.token, clarify_content)
+        self.assertIn(c3.token, clarify_content)
+
+    # -------------------------------------------------------------
+    # 16. Super Admin Unmatched Reply Assignment Endpoint
+    # -------------------------------------------------------------
+    @patch('notifications.tasks.dispatch_department_reply_task.delay')
+    def test_16_super_admin_unmatched_reply_assignment(self, mock_dispatch):
+        admin_user = User.objects.create_superuser(
+            username='admin_unmatched_test',
+            password='AdminPass123!',
+            phone='+9779800000002'
+        )
+
+        unmatched = UnmatchedWhatsAppReply.objects.create(
+            department=self.dept,
+            sender_phone='+9779841111111',
+            wamid='wamid.UNMATCHED_TEST_01',
+            raw_text='Crew finished paving 50m road segment today.',
+            status=UnmatchedWhatsAppReply.Status.PENDING
+        )
+
+        # List endpoint
+        self.client.force_authenticate(user=admin_user)
+        list_res = self.client.get('/api/v1/notifications/unmatched-replies/?status=PENDING')
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(any(item['id'] == unmatched.id for item in list_res.data))
+
+        # Assign endpoint
+        assign_res = self.client.post(f'/api/v1/notifications/unmatched-replies/{unmatched.id}/assign/', {
+            'complaint_id': self.complaint.id
+        })
+        self.assertEqual(assign_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(assign_res.data['status'], 'assigned')
+        self.assertEqual(assign_res.data['complaint_token'], self.complaint.token)
+
+        # Confirm DB state updated
+        unmatched.refresh_from_db()
+        self.assertEqual(unmatched.status, UnmatchedWhatsAppReply.Status.ASSIGNED)
+        self.assertEqual(unmatched.matched_complaint, self.complaint)
+        self.assertEqual(unmatched.assigned_by, admin_user)
+
+        reply = DepartmentReplyLog.objects.filter(complaint=self.complaint).first()
+        self.assertIsNotNone(reply)
+        self.assertEqual(reply.raw_text, 'Crew finished paving 50m road segment today.')
+
+        mock_dispatch.assert_called_once_with(reply.id)
+
 
 
 class SparrowSMSIntegrationTests(TestCase):
@@ -900,4 +1148,39 @@ class SparrowSMSIntegrationTests(TestCase):
                 # Verify GET query param ?token=live_token_777
                 mock_get.assert_called_once()
                 self.assertEqual(mock_get.call_args[1]['params']['token'], 'live_token_777')
+
+    # -------------------------------------------------------------
+    # 8. Multi-segment SMS billing parts calculation & logging
+    # -------------------------------------------------------------
+    @override_settings(SPARROW_SMS_USE_MOCK=True, MOCK_SPARROW_SMS_SUCCESS=True)
+    def test_08_sms_parts_multi_segment_calculation_and_logging(self):
+        # 1. Standard GSM-7 / ASCII under 160 characters -> 1 segment
+        ascii_short = "Your grievance CGMS-2026-001 has been registered."
+        parts_1 = calculate_sms_parts(ascii_short)
+        self.assertEqual(parts_1, 1)
+
+        # 2. Standard GSM-7 / ASCII over 160 characters (e.g. 200 chars) -> 2 segments (153 chars/segment)
+        ascii_long = "A" * 200
+        parts_2 = calculate_sms_parts(ascii_long)
+        self.assertEqual(parts_2, 2)
+
+        # 3. Unicode / Devanagari text under 70 characters -> 1 segment
+        devanagari_short = "बूढानीलकण्ठ नगरपालिका उजुरी दर्ता भयो।"
+        parts_dev_1 = calculate_sms_parts(devanagari_short)
+        self.assertEqual(parts_dev_1, 1)
+
+        # 4. Unicode / Devanagari text over 70 characters -> multi-segment (67 chars/segment)
+        devanagari_long = "बूढानीलकण्ठ नगरपालिका वडा नं. २ मा सडक मर्मत कार्य सम्पन्न भयो। थप जानकारीका लागि नगरपालिका कार्यालयमा सम्पर्क राख्नुहोला।"
+        parts_dev_long = calculate_sms_parts(devanagari_long)
+        self.assertGreaterEqual(parts_dev_long, 2)
+
+        # Verify logged NotificationLog records sms_parts
+        res = send_notification_task(
+            recipient='+9779841999999',
+            message_type='CITIZEN_LOGIN_OTP',
+            content=devanagari_long
+        )
+        self.assertEqual(res['status'], 'SENT')
+        log = NotificationLog.objects.get(id=res['log_id'])
+        self.assertEqual(log.sms_parts, parts_dev_long)
 
