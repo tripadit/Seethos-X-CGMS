@@ -837,6 +837,7 @@ class WhatsAppIntegrationTests(TestCase):
 
 
 
+@override_settings(SMS_ALLOWLIST=[])
 class SparrowSMSIntegrationTests(TestCase):
     def setUp(self):
         self.client = APIClient()
@@ -1229,8 +1230,8 @@ class SparrowSMSIntegrationTests(TestCase):
             contact_change_otp_template
         )
 
-        brand_en = "Budhanilkantha Municipality Grievance System (CGMS)"
-        brand_ne = "बूढानीलकण्ठ नगरपालिका गुनासो व्यवस्थापन प्रणाली (CGMS)"
+        brand_en = "Budhanilkantha Mun. CGMS:"
+        brand_ne = "बूढानीलकण्ठ न.पा. गुनासो:"
 
         # Check English versions
         self.assertIn(brand_en, citizen_otp_template("123456", "en"))

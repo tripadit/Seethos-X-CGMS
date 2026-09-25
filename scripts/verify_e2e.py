@@ -130,7 +130,8 @@ def verify_all():
     dept_user = User.objects.filter(department=target_dept, role=User.Role.DEPT_HEAD).first()
     assert dept_user is not None, f"No dept head user found for {target_dept.name}"
 
-    # Set known test password for department head
+    # Set known test password for department head (preserve original hash)
+    orig_dept_pass = dept_user.password
     test_dept_pass = "TestStaffPass2026!"
     dept_user.set_password(test_dept_pass)
     dept_user.failed_login_attempts = 0
@@ -200,6 +201,7 @@ def verify_all():
     print_step("8. Super Admin Department Contact Management & Reassignment")
     admin_user = User.objects.filter(role=User.Role.SUPER_ADMIN).first()
     assert admin_user is not None
+    orig_admin_pass = admin_user.password
     admin_test_pass = "AdminTestPass2026!"
     admin_user.set_password(admin_test_pass)
     admin_user.failed_login_attempts = 0
@@ -255,7 +257,7 @@ def verify_all():
     credit_res = requests.get(f"{BASE_URL}/notifications/sms/credits/", headers=admin_headers)
     assert credit_res.status_code == 200
     print(f"SMS Credits Check: {credit_res.json()}")
-    assert credit_res.json()["display_text"] == "Mock mode" or "credits_available" in credit_res.json()
+    assert credit_res.json().get("display_text") == "Mock mode" or "credits_available" in credit_res.json()
     print("SUCCESS: Super Admin SMS credit balance endpoint verified.")
 
     # ------------------------------------------------------------------
@@ -302,6 +304,12 @@ def verify_all():
     assert p_track_res.status_code == 200
     assert p_track_res.json()["token"] == p_token
     print("SUCCESS: Partner API complaint tracking verified.")
+
+    # Restore original password hashes
+    dept_user.password = orig_dept_pass
+    dept_user.save()
+    admin_user.password = orig_admin_pass
+    admin_user.save()
 
     print("\n" + "="*70)
     print("ALL CGMS END-TO-END VERIFICATION CHECKS PASSED SUCCESSFULLY (MOCKED)!")

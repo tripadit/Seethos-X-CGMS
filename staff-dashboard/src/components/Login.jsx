@@ -121,27 +121,43 @@ export default function Login({ onLoginSuccess }) {
               </button>
               <button
                 type="button"
-                onClick={() => handleQuickFill('dept_roads')}
+                onClick={() => handleQuickFill('dept-urban-infra')}
                 className="p-2 border border-slate-300 rounded bg-slate-50 hover:bg-slate-100 text-left transition-colors"
               >
-                <div className="font-bold text-slate-800">Dept Head: Roads</div>
-                <div className="text-[10px] text-slate-500">Username: dept_roads</div>
+                <div className="font-bold text-slate-800">Urban Development</div>
+                <div className="text-[10px] text-slate-500">dept-urban-infra</div>
               </button>
               <button
                 type="button"
-                onClick={() => handleQuickFill('dept_water')}
+                onClick={() => handleQuickFill('dept-sanitation')}
                 className="p-2 border border-slate-300 rounded bg-slate-50 hover:bg-slate-100 text-left transition-colors"
               >
-                <div className="font-bold text-slate-800">Dept Head: Water</div>
-                <div className="text-[10px] text-slate-500">Username: dept_water</div>
+                <div className="font-bold text-slate-800">Sanitation</div>
+                <div className="text-[10px] text-slate-500">dept-sanitation</div>
               </button>
               <button
                 type="button"
-                onClick={() => handleQuickFill('dept_electricity')}
+                onClick={() => handleQuickFill('dept-health')}
                 className="p-2 border border-slate-300 rounded bg-slate-50 hover:bg-slate-100 text-left transition-colors"
               >
-                <div className="font-bold text-slate-800">Dept Head: Electricity</div>
-                <div className="text-[10px] text-slate-500">Username: dept_electricity</div>
+                <div className="font-bold text-slate-800">Public Health</div>
+                <div className="text-[10px] text-slate-500">dept-health</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleQuickFill('dept-police')}
+                className="p-2 border border-slate-300 rounded bg-slate-50 hover:bg-slate-100 text-left transition-colors"
+              >
+                <div className="font-bold text-slate-800">Municipal Police</div>
+                <div className="text-[10px] text-slate-500">dept-police</div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleQuickFill('dept-admin')}
+                className="p-2 border border-slate-300 rounded bg-slate-50 hover:bg-slate-100 text-left transition-colors"
+              >
+                <div className="font-bold text-slate-800">Administration</div>
+                <div className="text-[10px] text-slate-500">dept-admin</div>
               </button>
             </div>
           </div>

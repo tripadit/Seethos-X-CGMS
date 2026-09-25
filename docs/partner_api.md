@@ -202,26 +202,51 @@ Images must be JPEG or PNG format and less than 5MB.
 
 ---
 
-#### List Citizen's Grievances
-Lists all grievances submitted by the authenticated citizen.
+#### List Citizen's Grievances (Paginated)
+Lists all grievances submitted by the authenticated citizen with pagination support.
 
-- **URL**: `GET /api/partner/v1/complaints/`
+- **URL**: `GET /api/partner/v1/complaints/?page=1&page_size=10`
 - **Headers**:
   - `X-API-Key: <partner_key>`
   - `Authorization: Bearer <access_token>`
+- **Query Parameters**:
+  - `page` (optional, default: 1): Page number (1-indexed).
+  - `page_size` (optional, default: 10, max: 100): Number of results per page.
 - **Response** (`200 OK`):
   ```json
-  [
-    {
-      "token": "CGMS-2026-X8K92F",
-      "title": "Deep pothole on Chapali main road",
-      "category_name": "Road & Drainage Maintenance",
-      "department_name": "Urban Development & Infrastructure",
-      "status": "ASSIGNED",
-      "created_at": "2026-09-25T10:15:00Z",
-      "resolution_deadline": "2026-09-28T10:15:00Z"
-    }
-  ]
+  {
+    "count": 1,
+    "page": 1,
+    "page_size": 10,
+    "total_pages": 1,
+    "results": [
+      {
+        "id": 42,
+        "token": "CGMS-2026-X8K92F",
+        "title": "Deep pothole on Chapali main road",
+        "description": "Hazardous road pothole near Chapali Chowk.",
+        "status": "ASSIGNED",
+        "priority": "HIGH",
+        "category": {
+          "id": 1,
+          "code": "ROADS_POTHOLES",
+          "name_en": "Roads, Potholes & Pavement",
+          "name_ne": "सडक, खाल्डाखुल्डी तथा फुटपाथ"
+        },
+        "department": {
+          "id": 1,
+          "code": "DEPT_URBAN_INFRA",
+          "name": "Urban Development & Infrastructure"
+        },
+        "ward": 2,
+        "created_at": "2026-09-25T10:15:00Z",
+        "resolution_deadline": "2026-09-28T10:15:00Z",
+        "resolved_at": null,
+        "can_reopen": false,
+        "tracking_url": "http://localhost:5173/track/CGMS-2026-X8K92F"
+      }
+    ]
+  }
   ```
 
 ---

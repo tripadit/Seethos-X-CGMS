@@ -4,8 +4,9 @@ import secrets
 from pathlib import Path
 from django.core.management.base import BaseCommand
 from django.contrib.gis.geos import GEOSGeometry
+from django.utils import timezone
 from authentication.models import User, Citizen
-from masterdata.models import Ward, Department, Category
+from masterdata.models import Ward, Department, Category, DepartmentContactHistory
 
 
 DEPARTMENTS_DATA = [
@@ -15,7 +16,9 @@ DEPARTMENTS_DATA = [
         'name': 'Urban Development & Infrastructure',
         'name_ne': 'शहरी विकास तथा पूर्वाधार महाशाखा',
         'head_name': 'सुनिल महर्जन',
-        'designation': 'बरिष्ठ इन्जिनियर (Senior Engineer)',
+        'head_name_en': 'Sunil Maharjan',
+        'designation': 'बरिष्ठ इन्जिनियर',
+        'designation_en': 'Senior Engineer',
         'username': 'dept-urban-infra',
         'phone': '9705689558',
     },
@@ -25,7 +28,9 @@ DEPARTMENTS_DATA = [
         'name': 'Environment & Sanitation',
         'name_ne': 'वातावरण तथा सरसफाई',
         'head_name': 'बिनोद पाठक',
-        'designation': 'वातावरण अधिकृत (Environment Officer)',
+        'head_name_en': 'Binod Pathak',
+        'designation': 'सहायकस्तर पाँचौ',
+        'designation_en': 'Assistant 5th Level',
         'username': 'dept-sanitation',
         'phone': '9705689558',
     },
@@ -35,7 +40,9 @@ DEPARTMENTS_DATA = [
         'name': 'Public Health',
         'name_ne': 'जनस्वास्थ्य महाशाखा',
         'head_name': 'रेवतीराज कार्की',
-        'designation': 'जनस्वास्थ्य निरीक्षक (Public Health Inspector)',
+        'head_name_en': 'Rewatiraj Karki',
+        'designation': 'अधिकृतस्तर आठौँ',
+        'designation_en': 'Officer 8th Level',
         'username': 'dept-health',
         'phone': '9705689558',
     },
@@ -45,7 +52,9 @@ DEPARTMENTS_DATA = [
         'name': 'Education, Youth & Sports',
         'name_ne': 'शिक्षा युवा तथा खेलकुद महाशाखा',
         'head_name': 'ललित विक्रम सिंह',
-        'designation': 'शिक्षा अधिकृत (Education Officer)',
+        'head_name_en': 'Lalit Bikram Singh',
+        'designation': 'अधिकृतस्तर नवौं',
+        'designation_en': 'Officer 9th Level',
         'username': 'dept-education',
         'phone': '9705689558',
     },
@@ -55,7 +64,9 @@ DEPARTMENTS_DATA = [
         'name': 'Administration',
         'name_ne': 'प्रशासन महाशाखा',
         'head_name': 'महेश प्रसाद पाठक',
-        'designation': 'प्रशासन अधिकृत (Administration Officer)',
+        'head_name_en': 'Mahesh Prasad Pathak',
+        'designation': 'प्रशासकीय अधिकृत',
+        'designation_en': 'Administrative Officer',
         'username': 'dept-admin',
         'phone': '9705689558',
     },
@@ -65,7 +76,9 @@ DEPARTMENTS_DATA = [
         'name': 'Revenue Management',
         'name_ne': 'राजस्व व्यवस्थापन शाखा',
         'head_name': 'सन्जय ढुंगाना',
-        'designation': 'राजस्व अधिकृत (Revenue Officer)',
+        'head_name_en': 'Sanjay Dhungana',
+        'designation': 'अधिकृतस्तर आठौँ',
+        'designation_en': 'Officer 8th Level',
         'username': 'dept-revenue',
         'phone': '9705689558',
     },
@@ -75,7 +88,9 @@ DEPARTMENTS_DATA = [
         'name': 'Vital Registration',
         'name_ne': 'पंजीकरण शाखा',
         'head_name': 'दुर्गा कार्की',
-        'designation': 'पंजीकरण अधिकृत (Vital Registration Officer)',
+        'head_name_en': 'Durga Karki',
+        'designation': 'अधिकृतस्तर सातौँ',
+        'designation_en': 'Officer 7th Level',
         'username': 'dept-vital-reg',
         'phone': '9705689558',
     },
@@ -85,7 +100,9 @@ DEPARTMENTS_DATA = [
         'name': 'Social Inclusion (women, children, senior citizens, disability)',
         'name_ne': 'जनसंख्या तथा सामाजिक समावेशिकरण महाशाखा',
         'head_name': 'पुष्पा बम',
-        'designation': 'महिला तथा बालबालिका अधिकृत (Social Inclusion Officer)',
+        'head_name_en': 'Pushpa Bam',
+        'designation': 'अधिकृतस्तर आठौँ',
+        'designation_en': 'Officer 8th Level',
         'username': 'dept-social-inclusion',
         'phone': '9705689558',
     },
@@ -95,7 +112,9 @@ DEPARTMENTS_DATA = [
         'name': 'Municipal Police (encroachment, street vending, noise)',
         'name_ne': 'नगर प्रहरी शाखा',
         'head_name': 'दिनेश देउजा',
-        'designation': 'नगर प्रहरी प्रमुख (Municipal Police Chief)',
+        'head_name_en': 'Dinesh Deuja',
+        'designation': 'नगर प्रहरी निरीक्षक',
+        'designation_en': 'Municipal Police Inspector',
         'username': 'dept-police',
         'phone': '9705689558',
     },
@@ -105,7 +124,9 @@ DEPARTMENTS_DATA = [
         'name': 'Disaster Management',
         'name_ne': 'विपद व्यवस्थापन शाखा',
         'head_name': 'भोलाराज ढुंगाना',
-        'designation': 'विपद व्यवस्थापन अधिकृत (Disaster Management Officer)',
+        'head_name_en': 'Bholaraj Dhungana',
+        'designation': 'अधिकृतस्तर सातौँ',
+        'designation_en': 'Officer 7th Level',
         'username': 'dept-disaster',
         'phone': '9705689558',
     },
@@ -115,7 +136,9 @@ DEPARTMENTS_DATA = [
         'name': 'Agriculture',
         'name_ne': 'कृषि विकास शाखा',
         'head_name': 'मेनका तिवारी भट्टराई',
-        'designation': 'कृषि अधिकृत (Agriculture Officer)',
+        'head_name_en': 'Menuka Tiwari Bhattarai',
+        'designation': 'A.S.I',
+        'designation_en': 'A.S.I.',
         'username': 'dept-agriculture',
         'phone': '9705689558',
     },
@@ -125,7 +148,9 @@ DEPARTMENTS_DATA = [
         'name': 'Livestock & Animals (stray animals)',
         'name_ne': 'पशु विकास शाखा',
         'head_name': 'ओम कुमारी गुरुङ',
-        'designation': 'पशु विकास अधिकृत (Livestock Officer)',
+        'head_name_en': 'Om Kumari Gurung',
+        'designation': 'अधिकृत छैटौँ',
+        'designation_en': 'Officer 6th Level',
         'username': 'dept-livestock',
         'phone': '9705689558',
     },
@@ -135,7 +160,9 @@ DEPARTMENTS_DATA = [
         'name': 'Public Land Protection',
         'name_ne': 'सार्वजनिक जग्गा संरक्षण शाखा',
         'head_name': 'सावित्रा गौतम',
-        'designation': 'जग्गा संरक्षण अधिकृत (Land Protection Officer)',
+        'head_name_en': 'Sabitra Gautam',
+        'designation': 'अधिकृत छैटौँ',
+        'designation_en': 'Officer 6th Level',
         'username': 'dept-public-land',
         'phone': '9705689558',
     },
@@ -145,7 +172,9 @@ DEPARTMENTS_DATA = [
         'name': 'Industry & Tourism',
         'name_ne': 'उद्योग पर्यटन शाखा',
         'head_name': 'सत्यराज जोशी',
-        'designation': 'उद्योग तथा पर्यटन अधिकृत (Industry & Tourism Officer)',
+        'head_name_en': 'Satyaraj Joshi',
+        'designation': 'अधिकृत छैटौँ',
+        'designation_en': 'Officer 6th Level',
         'username': 'dept-tourism',
         'phone': '9705689558',
     },
@@ -155,7 +184,9 @@ DEPARTMENTS_DATA = [
         'name': 'Economic Development',
         'name_ne': 'आर्थिक विकास महाशाखा',
         'head_name': 'केदार कुमार खड्का',
-        'designation': 'आर्थिक विकास अधिकृत (Economic Development Officer)',
+        'head_name_en': 'Kedar Kumar Khadka',
+        'designation': 'बरिष्ठ अधिकृत',
+        'designation_en': 'Senior Officer',
         'username': 'dept-economic-dev',
         'phone': '9705689558',
     },
@@ -165,7 +196,9 @@ DEPARTMENTS_DATA = [
         'name': 'Planning, Monitoring & Evaluation',
         'name_ne': 'योजना अनुगमन तथा मुल्याङ्कन महाशाखा',
         'head_name': 'युवराज विष्ट',
-        'designation': 'योजना तथा अनुगमन अधिकृत (Planning & Monitoring Officer)',
+        'head_name_en': 'Yubaraj Bisht',
+        'designation': 'सहायक पाँचौं',
+        'designation_en': 'Assistant 5th Level',
         'username': 'dept-planning',
         'phone': '9705689558',
     },
@@ -175,7 +208,9 @@ DEPARTMENTS_DATA = [
         'name': 'Judicial Committee (disputes)',
         'name_ne': 'उजुरी/अभिलेख शाखा – न्यायिक समिति',
         'head_name': 'मणि राम राई',
-        'designation': 'न्यायिक समिति सचिव (Judicial Committee Secretary)',
+        'head_name_en': 'Mani Ram Rai',
+        'designation': 'अधिकृत छैटौँ',
+        'designation_en': 'Officer 6th Level',
         'username': 'dept-judicial',
         'phone': '9705689558',
     },
@@ -185,7 +220,9 @@ DEPARTMENTS_DATA = [
         'name': 'IT (website, online services)',
         'name_ne': 'सूचना तथा प्रविधि शाखा',
         'head_name': 'शान्त पौडेल',
-        'designation': 'सूचना प्रविधि अधिकृत (IT Officer)',
+        'head_name_en': 'Shanta Paudel',
+        'designation': 'सुचना प्रबिधि अधिकृत',
+        'designation_en': 'Information Technology Officer',
         'username': 'dept-it',
         'phone': '9705689558',
     },
@@ -195,7 +232,9 @@ DEPARTMENTS_DATA = [
         'name': 'Employment Service Centre',
         'name_ne': 'रोजगार सेवा केन्द्र',
         'head_name': 'राजिव गौतम',
-        'designation': 'रोजगार संयोजक (Employment Coordinator)',
+        'head_name_en': 'Rajiv Gautam',
+        'designation': 'रोजगार संयोजक',
+        'designation_en': 'Employment Coordinator',
         'username': 'dept-employment',
         'phone': '9705689558',
     },
@@ -205,7 +244,9 @@ DEPARTMENTS_DATA = [
         'name': 'Cooperatives',
         'name_ne': 'सहकारी शाखा',
         'head_name': 'भारती मिश्र',
-        'designation': 'सहकारी अधिकृत (Cooperatives Officer)',
+        'head_name_en': 'Bharati Mishra',
+        'designation': 'सहायकस्तर पाँचौ',
+        'designation_en': 'Assistant 5th Level',
         'username': 'dept-cooperatives',
         'phone': '9705689558',
     },
@@ -495,14 +536,32 @@ class Command(BaseCommand):
         created_departments = {}
         dept_credentials = []
 
+        creds_file = Path(__file__).resolve().parent.parent.parent.parent / 'initial_credentials.txt'
+        existing_creds = {}
+        if creds_file.exists():
+            import re
+            with open(creds_file, 'r', encoding='utf-8') as f:
+                c_text = f.read()
+            for u, p in re.findall(r'Username:\s*([^\n]+)\s+Phone:[^\n]+\s+Temporary Password:\s*([^\n]+)', c_text):
+                existing_creds[u.strip()] = p.strip()
+            admin_m = re.search(r'SUPER ADMIN ACCOUNT:\s+Username:\s*admin\s+Temporary Password:\s*([^\n]+)', c_text)
+            if admin_m:
+                existing_creds['admin'] = admin_m.group(1).strip()
+
         for d in DEPARTMENTS_DATA:
+            existing_dept = Department.objects.filter(code=d['code']).first()
+            old_name = existing_dept.head_name if existing_dept else ''
+            old_phone = existing_dept.head_phone if existing_dept else ''
+
             dept_obj, _ = Department.objects.update_or_create(
                 code=d['code'],
                 defaults={
                     'name': d['name'],
                     'name_ne': d['name_ne'],
                     'head_name': d['head_name'],
+                    'head_name_en': d['head_name_en'],
                     'designation': d['designation'],
+                    'designation_en': d['designation_en'],
                     'head_phone': d['phone'],
                     'is_phone_confirmed': True,
                     'is_active': True,
@@ -510,13 +569,29 @@ class Command(BaseCommand):
             )
             created_departments[d['code']] = dept_obj
 
-            # Generate strong random temporary password for department head
-            temp_pass = f"Cgms@{secrets.token_urlsafe(12)}#"
+            # Record contact history with required reason
+            DepartmentContactHistory.objects.create(
+                department=dept_obj,
+                old_name=old_name,
+                new_name=d['head_name'],
+                old_phone=old_phone or d['phone'],
+                new_phone=d['phone'],
+                reason="Corrected seed data from municipality staff page",
+                confirmation_code='SEED',
+                status=DepartmentContactHistory.Status.CONFIRMED,
+                confirmed_at=timezone.now()
+            )
+
+            # Preserve existing credentials if recorded, otherwise generate new
+            temp_pass = existing_creds.get(d['username']) or f"Cgms@{secrets.token_urlsafe(12)}#"
+            first_name = d['head_name_en'].split()[0]
+            last_name = " ".join(d['head_name_en'].split()[1:]) if len(d['head_name_en'].split()) > 1 else ""
+
             user, created = User.objects.update_or_create(
                 username=d['username'],
                 defaults={
-                    'first_name': d['head_name'].split()[0],
-                    'last_name': " ".join(d['head_name'].split()[1:]),
+                    'first_name': first_name,
+                    'last_name': last_name,
                     'phone': d['phone'],
                     'role': User.Role.DEPT_HEAD,
                     'department': dept_obj,
@@ -525,8 +600,9 @@ class Command(BaseCommand):
                     'is_phone_verified': True,
                 }
             )
-            user.set_password(temp_pass)
-            user.save()
+            if created or not user.has_usable_password() or existing_creds.get(d['username']):
+                user.set_password(temp_pass)
+                user.save()
 
             dept_credentials.append({
                 'id': d['id'],

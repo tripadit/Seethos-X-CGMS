@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.utils import timezone
+from django.db.models import Q
 from rest_framework import status, views, permissions
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -157,33 +158,41 @@ class CitizenVerifyOTPView(views.APIView):
             )
 
         # Create or fetch Citizen and User record
-        user, _ = User.objects.get_or_create(
-            phone=phone,
-            defaults={
-                'username': f"citizen_{phone[-10:]}",
-                'role': User.Role.CITIZEN,
-                'first_name': full_name or 'Citizen',
-                'is_phone_verified': True,
-            }
-        )
-        if full_name and user.first_name != full_name:
-            user.first_name = full_name
-            user.save(update_fields=['first_name'])
+        canonical_username = f"citizen_{phone[-10:]}"
+        user = User.objects.filter(Q(phone=phone) | Q(username=canonical_username) | Q(phone=phone[-10:])).first()
+        if not user:
+            user = User.objects.create(
+                username=canonical_username,
+                phone=phone,
+                role=User.Role.CITIZEN,
+                first_name=full_name or 'Citizen',
+                is_phone_verified=True,
+            )
+        else:
+            user.is_phone_verified = True
+            if not user.phone:
+                user.phone = phone
+            if full_name and user.first_name != full_name:
+                user.first_name = full_name
+            user.save(update_fields=['is_phone_verified', 'phone', 'first_name'])
 
         whatsapp_consent = serializer.validated_data.get('whatsapp_consent', True)
         preferred_language = serializer.validated_data.get('preferred_language', 'en')
         now = timezone.now()
 
-        citizen, created = Citizen.objects.get_or_create(
-            user=user,
-            defaults={
-                'phone': phone,
-                'full_name': full_name or user.get_full_name() or f"Citizen {phone[-4:]}",
-                'whatsapp_consent': whatsapp_consent,
-                'whatsapp_consent_at': now if whatsapp_consent else None,
-                'preferred_language': preferred_language,
-            }
-        )
+        citizen = Citizen.objects.filter(Q(user=user) | Q(phone=phone) | Q(phone=phone[-10:])).first()
+        if not citizen:
+            citizen = Citizen.objects.create(
+                user=user,
+                phone=phone,
+                full_name=full_name or user.get_full_name() or f"Citizen {phone[-4:]}",
+                whatsapp_consent=whatsapp_consent,
+                whatsapp_consent_at=now if whatsapp_consent else None,
+                preferred_language=preferred_language,
+            )
+            created = True
+        else:
+            created = False
         updated_fields = []
         if not created:
             if full_name and citizen.full_name != full_name:

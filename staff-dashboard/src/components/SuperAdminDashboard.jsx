@@ -62,8 +62,14 @@ export default function SuperAdminDashboard({ activeSubTab }) {
   // Department Actions State (Override, Reset Password)
   const [overrideModalOpen, setOverrideModalOpen] = useState(false);
   const [overrideDept, setOverrideDept] = useState(null);
+  const [overrideHeadName, setOverrideHeadName] = useState('');
+  const [overrideHeadNameEn, setOverrideHeadNameEn] = useState('');
+  const [overrideDesignation, setOverrideDesignation] = useState('');
+  const [overrideDesignationEn, setOverrideDesignationEn] = useState('');
   const [overridePhone, setOverridePhone] = useState('');
+  const [overrideEmail, setOverrideEmail] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
+  const [overrideResetPassword, setOverrideResetPassword] = useState(true);
   const [overrideLoading, setOverrideLoading] = useState(false);
 
   const [tempPasswordModalOpen, setTempPasswordModalOpen] = useState(false);
@@ -274,18 +280,31 @@ export default function SuperAdminDashboard({ activeSubTab }) {
     if (!overrideDept || !overridePhone.trim() || !overrideReason.trim()) return;
     setOverrideLoading(true);
     try {
-      await apiClient.post(`/departments/${overrideDept.id}/override_contact/`, {
+      const res = await apiClient.post(`/departments/${overrideDept.id}/override_contact/`, {
+        head_name: overrideHeadName.trim(),
+        head_name_en: overrideHeadNameEn.trim(),
+        designation: overrideDesignation.trim(),
+        designation_en: overrideDesignationEn.trim(),
         phone: overridePhone.trim(),
+        email: overrideEmail.trim(),
         reason: overrideReason.trim(),
+        reset_password: overrideResetPassword,
       });
-      alert(`Contact phone for ${overrideDept.name} updated successfully.`);
+      alert(`Contact details for ${overrideDept.name} updated successfully.`);
       setOverrideModalOpen(false);
+      if (res.data?.temp_password) {
+        setTempPasswordInfo({
+          username: overrideDept.code.toLowerCase().replace('_', '-'),
+          temp_password: res.data.temp_password,
+          temporary_password: res.data.temp_password,
+          department_name: overrideDept.name,
+        });
+        setTempPasswordModalOpen(true);
+      }
       setOverrideDept(null);
-      setOverridePhone('');
-      setOverrideReason('');
       fetchAllData();
     } catch (err) {
-      alert(err.response?.data?.error || 'Failed to override contact phone.');
+      alert(err.response?.data?.error || 'Failed to override contact details.');
     } finally {
       setOverrideLoading(false);
     }
@@ -800,11 +819,17 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                         <button
                           onClick={() => {
                             setOverrideDept(d);
+                            setOverrideHeadName(d.head_name || '');
+                            setOverrideHeadNameEn(d.head_name_en || '');
+                            setOverrideDesignation(d.designation || '');
+                            setOverrideDesignationEn(d.designation_en || '');
                             setOverridePhone(d.head_phone || '');
+                            setOverrideEmail(d.email || '');
                             setOverrideReason('');
+                            setOverrideResetPassword(true);
                             setOverrideModalOpen(true);
                           }}
-                          title="Super Admin direct phone override (logged to AuditLog)"
+                          title="Super Admin direct contact override (logged to AuditLog)"
                           className="px-2 py-1 bg-amber-700 text-white rounded text-[11px] font-medium hover:bg-amber-800 transition-colors"
                         >
                           Override
@@ -1502,32 +1527,42 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
-                      <th className="py-2 px-3">Timestamp</th>
-                      <th className="py-2 px-3">Old Phone</th>
-                      <th className="py-2 px-3">New Phone</th>
-                      <th className="py-2 px-3">Initiated By</th>
+                      <th className="py-2 px-3">Changed At</th>
+                      <th className="py-2 px-3">Contact Name</th>
+                      <th className="py-2 px-3">Phone</th>
+                      <th className="py-2 px-3">Reason</th>
+                      <th className="py-2 px-3">Changed By</th>
                       <th className="py-2 px-3">Status</th>
-                      <th className="py-2 px-3">Confirmed At</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
                     {deptHistory.map((h) => (
                       <tr key={h.id}>
-                        <td className="py-2 px-3 font-mono text-[11px] text-slate-600">
-                          {h.timestamp?.slice(0, 16).replace('T', ' ')}
+                        <td className="py-2 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                          {(h.changed_at || h.timestamp)?.slice(0, 16).replace('T', ' ')}
                         </td>
-                        <td className="py-2 px-3 font-mono text-slate-500">{h.old_phone || '—'}</td>
-                        <td className="py-2 px-3 font-mono font-bold text-slate-900">{h.new_phone}</td>
-                        <td className="py-2 px-3">{h.changed_by_name || 'Admin'}</td>
+                        <td className="py-2 px-3">
+                          {h.old_name && h.old_name !== h.new_name ? (
+                            <span><span className="line-through text-slate-400">{h.old_name}</span> → <strong className="text-slate-800">{h.new_name}</strong></span>
+                          ) : (
+                            <strong className="text-slate-800">{h.new_name || '—'}</strong>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 font-mono text-[11px]">
+                          {h.old_phone && h.old_phone !== h.new_phone ? (
+                            <span><span className="line-through text-slate-400">{h.old_phone}</span> → <strong className="text-slate-900">{h.new_phone}</strong></span>
+                          ) : (
+                            <strong className="text-slate-900">{h.new_phone}</strong>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-slate-600 max-w-xs">{h.reason || '—'}</td>
+                        <td className="py-2 px-3">{h.changed_by_name || h.changed_by_username || 'Admin'}</td>
                         <td className="py-2 px-3">
                           <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                             h.status === 'CONFIRMED' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
                           }`}>
                             {h.status}
                           </span>
-                        </td>
-                        <td className="py-2 px-3 font-mono text-[11px] text-slate-600">
-                          {h.confirmed_at?.slice(0, 16).replace('T', ' ') || 'Pending'}
                         </td>
                       </tr>
                     ))}
@@ -1714,57 +1749,145 @@ export default function SuperAdminDashboard({ activeSubTab }) {
         </div>
       )}
 
-      {/* Super Admin Direct Phone Override Modal */}
+      {/* Super Admin Direct Contact & Phone Override Modal */}
       {overrideModalOpen && overrideDept && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden">
-            <div className="bg-amber-800 text-white px-6 py-4 flex items-center justify-between">
+          <div className="bg-white rounded-lg shadow-xl max-w-lg w-full border border-[#D5D0C7] overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="bg-amber-800 text-white px-6 py-4 flex items-center justify-between shrink-0">
               <div>
                 <span className="text-[10px] text-amber-200 uppercase tracking-wider font-mono">Super Admin Override</span>
-                <h3 className="text-base font-serif-civic font-bold">Direct Phone Number Override</h3>
+                <h3 className="text-base font-serif-civic font-bold">Edit Department Contact Person</h3>
               </div>
               <button onClick={() => setOverrideModalOpen(false)} className="text-amber-200 hover:text-white p-1">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleOverrideContactSubmit} className="p-6 space-y-4 text-xs">
-              <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded leading-relaxed">
-                <strong>Attention:</strong> This bypasses OTP verification and directly reassigns the department's notification dispatch number. Every override is permanently logged to the immutable <strong>AuditLog</strong> with your administrator credentials and stated reason.
+            <form onSubmit={handleOverrideContactSubmit} className="p-6 space-y-3 text-xs overflow-y-auto grow">
+              <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded leading-relaxed text-[11px]">
+                <strong>Attention:</strong> Updates the official department contact, notification dispatch number, and supervisor profile. All changes are recorded to the immutable <strong>AuditLog</strong> and <strong>DepartmentContactHistory</strong>.
               </div>
 
               <div>
                 <span className="text-slate-500 block">Department:</span>
                 <div className="font-bold text-slate-900 text-sm">{overrideDept.name}</div>
-                <div className="text-slate-500 font-mono">Current Phone: {overrideDept.head_phone || 'None'}</div>
+                <div className="text-slate-500 font-serif-civic text-[11px]">{overrideDept.name_ne}</div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Contact Name (Nepali) <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={overrideHeadName}
+                    onChange={(e) => setOverrideHeadName(e.target.value)}
+                    placeholder="e.g. सुनिल महर्जन"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-amber-800 outline-hidden font-serif-civic"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Contact Name (English) <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={overrideHeadNameEn}
+                    onChange={(e) => setOverrideHeadNameEn(e.target.value)}
+                    placeholder="e.g. Sunil Maharjan"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-amber-800 outline-hidden"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Designation (Nepali) <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={overrideDesignation}
+                    onChange={(e) => setOverrideDesignation(e.target.value)}
+                    placeholder="e.g. बरिष्ठ इन्जिनियर"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-amber-800 outline-hidden font-serif-civic"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Designation (English)
+                  </label>
+                  <input
+                    type="text"
+                    value={overrideDesignationEn}
+                    onChange={(e) => setOverrideDesignationEn(e.target.value)}
+                    placeholder="e.g. Senior Engineer"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-amber-800 outline-hidden"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Dispatch Phone <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="tel"
+                    value={overridePhone}
+                    onChange={(e) => setOverridePhone(e.target.value)}
+                    placeholder="e.g. 9705689558"
+                    className="w-full px-3 py-2 border border-slate-300 rounded font-mono text-xs focus:ring-1 focus:ring-amber-800 outline-hidden"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Contact Email (Optional)
+                  </label>
+                  <input
+                    type="email"
+                    value={overrideEmail}
+                    onChange={(e) => setOverrideEmail(e.target.value)}
+                    placeholder="e.g. dept@budhanilkantha.gov.np"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-amber-800 outline-hidden"
+                  />
+                </div>
               </div>
 
               <div>
                 <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                  New Phone Number <span className="text-red-500">*</span>
-                </label>
-                <input
-                  type="tel"
-                  value={overridePhone}
-                  onChange={(e) => setOverridePhone(e.target.value)}
-                  placeholder="e.g. 9851237818"
-                  className="w-full px-3 py-2 border border-slate-300 rounded font-mono text-sm focus:ring-1 focus:ring-amber-800 outline-hidden"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
-                  Reason for Override <span className="text-red-500">*</span>
+                  Reason for Contact Change <span className="text-red-500">*</span>
                 </label>
                 <textarea
                   value={overrideReason}
                   onChange={(e) => setOverrideReason(e.target.value)}
-                  rows={3}
-                  placeholder="State the administrative justification for overriding phone without OTP (e.g. Emergency staff replacement authorized by CAO)..."
+                  rows={2}
+                  placeholder="State the administrative justification (e.g. Personnel rotation authorized by CAO, official municipality staff update)..."
                   className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-amber-800 outline-hidden"
                   required
                 />
+              </div>
+
+              <div className="p-2.5 bg-slate-50 border border-slate-200 rounded">
+                <label className="flex items-start space-x-2.5 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={overrideResetPassword}
+                    onChange={(e) => setOverrideResetPassword(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-amber-700 focus:ring-amber-700"
+                  />
+                  <div>
+                    <span className="font-bold text-slate-800">Reset password for new person</span>
+                    <p className="text-[11px] text-slate-500 leading-snug">
+                      Generates a one-time temporary password, forces password change at first login, and revokes all active JWT sessions.
+                    </p>
+                  </div>
+                </label>
               </div>
 
               <div className="pt-2 flex space-x-2">
@@ -1780,7 +1903,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                   disabled={overrideLoading}
                   className="w-2/3 py-2 px-4 bg-amber-800 hover:bg-amber-900 text-white font-semibold rounded shadow-sm transition-colors disabled:opacity-50"
                 >
-                  {overrideLoading ? 'Applying...' : 'Confirm Admin Override'}
+                  {overrideLoading ? 'Applying...' : 'Confirm Contact Update'}
                 </button>
               </div>
             </form>

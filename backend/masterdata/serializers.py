@@ -18,24 +18,29 @@ class WardSerializer(serializers.ModelSerializer):
 
 class DepartmentSerializer(serializers.ModelSerializer):
     effective_phone = serializers.CharField(read_only=True)
+    updated_by_name = serializers.CharField(source='updated_by.get_full_name', read_only=True)
 
     class Meta:
         model = Department
         fields = [
-            'id', 'name', 'name_ne', 'code', 'head_name', 'designation', 'head_phone', 'effective_phone',
-            'pending_phone', 'is_active', 'is_phone_confirmed', 'created_at', 'updated_at'
+            'id', 'name', 'name_ne', 'code', 'head_name', 'head_name_en',
+            'designation', 'designation_en', 'head_phone', 'effective_phone',
+            'email', 'pending_phone', 'is_active', 'is_phone_confirmed',
+            'created_at', 'updated_at', 'updated_by', 'updated_by_name'
         ]
-        read_only_fields = ['id', 'code', 'is_phone_confirmed', 'pending_phone', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'code', 'is_phone_confirmed', 'pending_phone', 'created_at', 'updated_at', 'updated_by']
 
 
 class DepartmentContactHistorySerializer(serializers.ModelSerializer):
     changed_by_name = serializers.CharField(source='changed_by.get_full_name', read_only=True)
+    changed_by_username = serializers.CharField(source='changed_by.username', read_only=True)
 
     class Meta:
         model = DepartmentContactHistory
         fields = [
-            'id', 'department', 'old_phone', 'new_phone', 'changed_by',
-            'changed_by_name', 'status', 'timestamp', 'confirmed_at'
+            'id', 'department', 'old_name', 'new_name', 'old_phone', 'new_phone',
+            'reason', 'changed_by', 'changed_by_name', 'changed_by_username',
+            'status', 'timestamp', 'changed_at', 'confirmed_at'
         ]
         read_only_fields = fields
 

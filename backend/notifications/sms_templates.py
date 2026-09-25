@@ -1,11 +1,16 @@
 """
 Centralized SMS templates for Budhanilkantha Municipality Grievance System (CGMS).
 Supports English ('en') and Nepali ('ne').
-Identifies service as 'Budhanilkantha Municipality Grievance System (CGMS)' / 'बूढानीलकण्ठ नगरपालिका गुनासो व्यवस्थापन प्रणाली (CGMS)'.
+Brand prefix:
+  EN: "Budhanilkantha Mun. CGMS:"
+  NE: "बूढानीलकण्ठ न.पा. गुनासो:"
 Department notifications strictly prepend the department name in brackets, e.g. '[Public Health]'.
 """
 from typing import Optional
 from django.conf import settings
+
+BRAND_EN = "Budhanilkantha Mun. CGMS:"
+BRAND_NE = "बूढानीलकण्ठ न.पा. गुनासो:"
 
 
 def get_tracking_url(token: str) -> str:
@@ -20,22 +25,16 @@ def get_staff_portal_url() -> str:
 # 1. Citizen Login OTP
 def citizen_otp_template(otp: str, language: str = 'en') -> str:
     if language == 'ne':
-        return f"बूढानीलकण्ठ नगरपालिका गुनासो व्यवस्थापन प्रणाली (CGMS): तपाईंको प्रमाणीकरण OTP {otp} हो। यो १० मिनेटको लागि मान्य छ।"
-    return f"Budhanilkantha Municipality Grievance System (CGMS): Your verification OTP is {otp}. Valid for 10 minutes."
+        return f"{BRAND_NE} तपाईंको प्रमाणीकरण OTP {otp} हो। १० मिनेटको लागि मान्य छ।"
+    return f"{BRAND_EN} Your OTP is {otp}. Valid for 10 mins."
 
 
 # 2. Citizen Grievance Registration Confirmation
 def citizen_confirmation_template(token: str, category: str, language: str = 'en', tracking_url: Optional[str] = None) -> str:
     url = tracking_url or get_tracking_url(token)
     if language == 'ne':
-        return (
-            f"बूढानीलकण्ठ नगरपालिका गुनासो व्यवस्थापन प्रणाली (CGMS): {category} सम्बन्धी तपाईंको गुनासो दर्ता भएको छ। "
-            f"टोकन: {token}। ट्र्याक गर्नुहोस्: {url}"
-        )
-    return (
-        f"Budhanilkantha Municipality Grievance System (CGMS): Your complaint regarding {category} has been registered. "
-        f"Token: {token}. Track: {url}"
-    )
+        return f"{BRAND_NE} {category} सम्बन्धी गुनासो दर्ता भयो। टोकन: {token}। ट्र्याक: {url}"
+    return f"{BRAND_EN} Complaint registered for {category}. Token: {token}. Track: {url}"
 
 
 # 3. Department Head New Complaint Alert
@@ -49,42 +48,34 @@ def department_new_complaint_template(
     staff_portal_url: Optional[str] = None
 ) -> str:
     url = staff_portal_url or get_staff_portal_url()
-    # Truncate description to ~120 chars
-    desc = (short_description[:117] + '...') if len(short_description) > 120 else short_description
+    # Trim description to max 60 chars to fit single SMS part in English
+    desc = (short_description[:57] + '...') if len(short_description) > 60 else short_description
     if language == 'ne':
-        return (
-            f"[{dept_name}] बूढानीलकण्ठ नगरपालिका गुनासो व्यवस्थापन प्रणाली (CGMS) - नयाँ गुनासो {token}: {category}। {desc}। "
-            f"प्रतिक्रिया दिन CGMS पोर्टलमा लग इन गर्नुहोस्: {url}"
-        )
-    return (
-        f"[{dept_name}] Budhanilkantha Municipality Grievance System (CGMS) - New complaint {token}: {category}. {desc}. "
-        f"Log in to the CGMS portal to respond: {url}"
-    )
+        return f"[{dept_name}] {BRAND_NE} नयाँ गुनासो {token}: {category}। {desc}। प्रतिक्रिया: {url}"
+    return f"[{dept_name}] {BRAND_EN} New {token}: {category}. {desc}. Respond: {url}"
 
 
 # 4. Citizen Grievance Resolved (Includes Department Note EXACTLY as written)
 def citizen_resolved_template(
     token: str,
     resolution_note: str = '',
-    note: str = '',
     language: str = 'en',
     tracking_url: Optional[str] = None,
+    note: str = '',
     *args,
     **kwargs
 ) -> str:
+    # Accept note as 2nd param, or language as 3rd param if positional
     res_note = note or resolution_note or kwargs.get('note') or kwargs.get('resolution_note', '')
+    if args and args[0] in ['en', 'ne']:
+        language = args[0]
+    elif 'language' in kwargs:
+        language = kwargs['language']
+
     url = tracking_url or get_tracking_url(token)
     if language == 'ne':
-        return (
-            f"बूढानीलकण्ठ नगरपालिका गुनासो व्यवस्थापन प्रणाली (CGMS): तपाईंको गुनासो {token} समाधान भएको छ।\n"
-            f"कैफियत: {res_note}\n"
-            f"विवरण हेर्नुहोस्: {url}"
-        )
-    return (
-        f"Budhanilkantha Municipality Grievance System (CGMS): Your complaint {token} has been RESOLVED.\n"
-        f"Note: {res_note}\n"
-        f"Track: {url}"
-    )
+        return f"{BRAND_NE} गुनासो {token} समाधान भयो। कैफियत: {res_note}। विवरण: {url}"
+    return f"{BRAND_EN} Complaint {token} RESOLVED. Note: {res_note} Track: {url}"
 
 
 # 5. Department Head Complaint Reopened Alert
@@ -96,16 +87,10 @@ def department_reopened_template(
     staff_portal_url: Optional[str] = None
 ) -> str:
     url = staff_portal_url or get_staff_portal_url()
-    r = (reason[:97] + '...') if len(reason) > 100 else reason
+    r = (reason[:57] + '...') if len(reason) > 60 else reason
     if language == 'ne':
-        return (
-            f"[{dept_name}] बूढानीलकण्ठ नगरपालिका गुनासो व्यवस्थापन प्रणाली (CGMS) - गुनासो {token} नागरिकद्वारा पुनः खोलिएको छ। कारण: {r}। "
-            f"समीक्षा गर्नुहोस्: {url}"
-        )
-    return (
-        f"[{dept_name}] Budhanilkantha Municipality Grievance System (CGMS) - Complaint {token} has been reopened by citizen. Reason: {r}. "
-        f"Review: {url}"
-    )
+        return f"[{dept_name}] {BRAND_NE} गुनासो {token} पुनः खोलियो। कारण: {r}। समीक्षा: {url}"
+    return f"[{dept_name}] {BRAND_EN} Complaint {token} reopened by citizen. Reason: {r}. Review: {url}"
 
 
 # 6. Department Head 75% SLA Reminder
@@ -117,14 +102,8 @@ def department_sla_reminder_template(
 ) -> str:
     url = staff_portal_url or get_staff_portal_url()
     if language == 'ne':
-        return (
-            f"[{dept_name}] बूढानीलकण्ठ नगरपालिका गुनासो व्यवस्थापन प्रणाली (CGMS) - स्मरणपत्र: गुनासो {token} को SLA म्यादको ७५% समय सकिएको छ। "
-            f"कृपया तुरुन्त प्रतिक्रिया दिनुहोस्: {url}"
-        )
-    return (
-        f"[{dept_name}] Budhanilkantha Municipality Grievance System (CGMS) - Reminder: Complaint {token} has reached 75% of SLA resolution deadline. "
-        f"Please respond promptly: {url}"
-    )
+        return f"[{dept_name}] {BRAND_NE} स्मरण: गुनासो {token} ७५% SLA समय सकियो। तुरुन्त हेर्नुहोस्: {url}"
+    return f"[{dept_name}] {BRAND_EN} Reminder: Complaint {token} reached 75% SLA deadline. Respond: {url}"
 
 
 department_reminder_template = department_sla_reminder_template
@@ -138,10 +117,7 @@ def super_admin_escalation_template(
     staff_portal_url: Optional[str] = None
 ) -> str:
     url = staff_portal_url if isinstance(staff_portal_url, str) else (hours_or_url if isinstance(hours_or_url, str) else get_staff_portal_url())
-    return (
-        f"[CGMS Escalation] Budhanilkantha Municipality Grievance System (CGMS) - Complaint {token} ({dept_name}) is OVERDUE. "
-        f"Immediate action required: {url}"
-    )
+    return f"[CGMS Escalation] {BRAND_EN} Complaint {token} ({dept_name}) is OVERDUE. Immediate action: {url}"
 
 
 # 8. Super Admin Unassigned Grievance Notification ("Other / Not sure" category)
@@ -151,10 +127,7 @@ def super_admin_unassigned_template(
     staff_portal_url: Optional[str] = None
 ) -> str:
     url = staff_portal_url or get_staff_portal_url()
-    return (
-        f"[CGMS Super Admin] Budhanilkantha Municipality Grievance System (CGMS) - New unassigned complaint {token} ({category}) requires assignment. "
-        f"Assign in staff portal: {url}"
-    )
+    return f"[CGMS Admin] {BRAND_EN} Unassigned complaint {token} ({category}) requires routing: {url}"
 
 
 # 9. Department Reassignment Notification to New Department Head
@@ -166,16 +139,10 @@ def department_reassigned_template(
     staff_portal_url: Optional[str] = None
 ) -> str:
     url = staff_portal_url or get_staff_portal_url()
-    r = (reason[:97] + '...') if len(reason) > 100 else reason
+    r = (reason[:57] + '...') if len(reason) > 60 else reason
     if language == 'ne':
-        return (
-            f"[{dept_name}] बूढानीलकण्ठ नगरपालिका गुनासो व्यवस्थापन प्रणाली (CGMS) - गुनासो {token} तपाईंको शाखामा पुन: जिम्मेवारी तोकिएको छ। कारण: {r}। "
-            f"समीक्षा गर्नुहोस्: {url}"
-        )
-    return (
-        f"[{dept_name}] Budhanilkantha Municipality Grievance System (CGMS) - Complaint {token} has been reassigned to your department. Reason: {r}. "
-        f"Review: {url}"
-    )
+        return f"[{dept_name}] {BRAND_NE} गुनासो {token} तपाईंको शाखामा पुन: तोकियो। कारण: {r}। समीक्षा: {url}"
+    return f"[{dept_name}] {BRAND_EN} Complaint {token} reassigned to your dept. Reason: {r}. Review: {url}"
 
 
 # 10. Department Contact Phone Change Confirmation OTP
@@ -205,8 +172,8 @@ def department_phone_change_otp_template(
     phone_info_ne = f" {new_phone}" if new_phone else ""
 
     if language == 'ne':
-        return f"बूढानीलकण्ठ नगरपालिका गुनासो व्यवस्थापन प्रणाली (CGMS): {dept_name} को सम्पर्क नम्बर{phone_info_ne} परिवर्तन प्रमाणीकरण कोड {otp} हो। मान्य: १० मिनेट।"
-    return f"Budhanilkantha Municipality Grievance System (CGMS): Confirmation code for updating {dept_name} contact phone{phone_info} is {otp}. Valid: 10 mins."
+        return f"[{dept_name}] {BRAND_NE} फोन परिवर्तन{phone_info_ne} OTP {otp} हो। मान्य: १० मिनेट।"
+    return f"[{dept_name}] {BRAND_EN} Phone change{phone_info} OTP is {otp}. Valid: 10 mins."
 
 
 contact_change_otp_template = department_phone_change_otp_template

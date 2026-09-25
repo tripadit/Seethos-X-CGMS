@@ -187,6 +187,69 @@ class PartnerComplaintCreateListView(views.APIView):
 
     @extend_schema(
         tags=['Partner API'],
+        description="Retrieve a paginated list of complaints filed by the authenticated citizen.",
+        responses={200: OpenApiResponse(description="Paginated list of citizen complaints.")}
+    )
+    def get(self, request):
+        citizen, err_resp = get_citizen_from_token(request)
+        if err_resp:
+            return err_resp
+
+        qs = Complaint.objects.filter(citizen=citizen).select_related('category', 'department', 'ward').order_by('-created_at')
+
+        # Pagination
+        try:
+            page = max(int(request.query_params.get('page', 1)), 1)
+            page_size = min(max(int(request.query_params.get('page_size', 10)), 1), 100)
+        except (ValueError, TypeError):
+            page = 1
+            page_size = 10
+
+        total_count = qs.count()
+        start = (page - 1) * page_size
+        end = start + page_size
+        complaints_page = qs[start:end]
+
+        from notifications.sms_templates import get_tracking_url
+        data = [
+            {
+                'id': c.id,
+                'token': c.token,
+                'title': c.title,
+                'description': c.description,
+                'status': c.status,
+                'priority': c.priority,
+                'category': {
+                    'id': c.category.id,
+                    'code': c.category.code,
+                    'name_en': c.category.name,
+                    'name_ne': c.category.name_ne or c.category.name,
+                } if c.category else None,
+                'department': {
+                    'id': c.department.id,
+                    'code': c.department.code,
+                    'name': c.department.name,
+                } if c.department else None,
+                'ward': c.ward.number if c.ward else None,
+                'created_at': c.created_at.isoformat(),
+                'resolution_deadline': c.resolution_deadline.isoformat() if c.resolution_deadline else None,
+                'resolved_at': c.resolved_at.isoformat() if c.resolved_at else None,
+                'can_reopen': c.can_citizen_reopen() if hasattr(c, 'can_citizen_reopen') else False,
+                'tracking_url': get_tracking_url(c.token),
+            }
+            for c in complaints_page
+        ]
+
+        return Response({
+            'count': total_count,
+            'page': page,
+            'page_size': page_size,
+            'total_pages': (total_count + page_size - 1) // page_size if total_count > 0 else 1,
+            'results': data
+        }, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        tags=['Partner API'],
         description="Submit a new complaint on behalf of an authenticated citizen.",
         responses={201: OpenApiResponse(description="Complaint created successfully.")}
     )

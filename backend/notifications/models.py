@@ -19,6 +19,8 @@ class NotificationLog(models.Model):
         related_name='notifications'
     )
     recipient = models.CharField(max_length=100)
+    recipient_name = models.CharField(max_length=150, blank=True, default='')
+    recipient_phone = models.CharField(max_length=50, blank=True, default='')
     channel_attempted = models.CharField(
         max_length=30,
         choices=Channel.choices
@@ -54,9 +56,26 @@ class NotificationLog(models.Model):
     class Meta:
         ordering = ['-created_at']
 
+    @property
+    def provider_message_id(self):
+        return self.whatsapp_message_id or ''
+
     def __str__(self):
         fallback_str = f" [Fallback: {self.fallback_channel}]" if self.fallback_used else ""
         return f"[{self.channel_attempted}] -> {self.recipient} ({self.status}){fallback_str}: {self.message_type}"
+
+    def save(self, *args, **kwargs):
+        if not self.recipient_phone and self.recipient:
+            self.recipient_phone = self.recipient
+        if not self.recipient_name and self.complaint:
+            try:
+                if self.complaint.citizen and self.recipient in [self.complaint.citizen.phone, getattr(self.complaint.citizen.user, 'phone', '')]:
+                    self.recipient_name = self.complaint.citizen.full_name or 'Citizen'
+                elif self.complaint.department and self.complaint.department.head_phone in self.recipient:
+                    self.recipient_name = self.complaint.department.head_name or self.complaint.department.name
+            except Exception:
+                pass
+        super().save(*args, **kwargs)
 
 
 class UnmatchedWhatsAppReply(models.Model):

@@ -19,9 +19,12 @@ class Department(models.Model):
     name = models.CharField(max_length=150, unique=True)
     name_ne = models.CharField(max_length=150, blank=True)
     code = models.CharField(max_length=50, unique=True, db_index=True)
-    head_name = models.CharField(max_length=150, blank=True)
-    designation = models.CharField(max_length=150, blank=True)
+    head_name = models.CharField(max_length=150, blank=True, help_text="Contact person name (Nepali)")
+    head_name_en = models.CharField(max_length=150, blank=True, help_text="Contact person name (English)")
+    designation = models.CharField(max_length=150, blank=True, help_text="Designation (Nepali)")
+    designation_en = models.CharField(max_length=150, blank=True, help_text="Designation (English)")
     head_phone = models.CharField(max_length=20, blank=True)
+    email = models.EmailField(max_length=150, blank=True, null=True)
     is_active = models.BooleanField(default=True)
     
     # Phone change verification flow
@@ -30,6 +33,13 @@ class Department(models.Model):
     
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='updated_departments'
+    )
 
     class Meta:
         ordering = ['name']
@@ -54,8 +64,11 @@ class DepartmentContactHistory(models.Model):
         on_delete=models.CASCADE,
         related_name='contact_history'
     )
+    old_name = models.CharField(max_length=150, blank=True, default='')
+    new_name = models.CharField(max_length=150, blank=True, default='')
     old_phone = models.CharField(max_length=20, blank=True)
     new_phone = models.CharField(max_length=20)
+    reason = models.TextField(blank=True, default='')
     changed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -70,6 +83,7 @@ class DepartmentContactHistory(models.Model):
         default=Status.PENDING
     )
     timestamp = models.DateTimeField(auto_now_add=True)
+    changed_at = models.DateTimeField(auto_now_add=True, null=True)
     confirmed_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:

@@ -201,57 +201,120 @@ class DepartmentViewSet(viewsets.ModelViewSet):
     def override_contact(self, request, pk=None):
         """
         Super Admin direct override for department contact info without OTP verification.
-        Requires justification reason and records immediate audit trail.
+        Requires justification reason and records immediate audit trail in DepartmentContactHistory.
+        Supports 'reset_password' flag to reset department-head login and revoke existing tokens.
         """
+        import secrets
+        from authentication.models import User
+        from .models import DepartmentContactHistory, AuditLog
+
         dept = self.get_object()
         reason = request.data.get('reason', '').strip()
         if not reason:
             return Response({'error': 'An override reason is required.'}, status=status.HTTP_400_BAD_REQUEST)
 
         old_phone = dept.head_phone
-        new_phone = request.data.get('head_phone', dept.head_phone).strip()
+        old_name = dept.head_name or dept.head_name_en
+
+        new_phone = request.data.get('head_phone', request.data.get('phone', dept.head_phone)).strip()
         head_name = request.data.get('head_name', dept.head_name).strip()
+        head_name_en = request.data.get('head_name_en', dept.head_name_en).strip()
         designation = request.data.get('designation', dept.designation).strip()
+        designation_en = request.data.get('designation_en', dept.designation_en).strip()
+        email = request.data.get('email', dept.email)
         name_ne = request.data.get('name_ne', dept.name_ne).strip()
+
+        # Check if name changed
+        name_changed = (head_name and head_name != dept.head_name) or (head_name_en and head_name_en != dept.head_name_en)
+
+        # Reset password flag defaults to ON if name changed, or if explicitly passed
+        reset_pwd = request.data.get('reset_password')
+        if reset_pwd is None:
+            reset_pwd = name_changed
+        else:
+            reset_pwd = bool(reset_pwd)
 
         dept.head_phone = new_phone
         dept.head_name = head_name
+        dept.head_name_en = head_name_en
         dept.designation = designation
-        dept.name_ne = name_ne
+        dept.designation_en = designation_en
+        dept.email = email
+        if name_ne:
+            dept.name_ne = name_ne
         dept.pending_phone = None
         dept.is_phone_confirmed = True
+        dept.updated_by = request.user if request.user and request.user.is_authenticated else None
         dept.save()
+
+        temp_pass = None
+        # Handle password reset if requested
+        if reset_pwd:
+            dept_user = User.objects.filter(department=dept, role=User.Role.DEPT_HEAD).first()
+            if dept_user:
+                temp_pass = f"Cgms@{secrets.token_urlsafe(12)}#"
+                dept_user.set_password(temp_pass)
+                dept_user.must_change_password = True
+                dept_user.failed_login_attempts = 0
+                dept_user.locked_until = None
+                if head_name_en:
+                    parts = head_name_en.split()
+                    dept_user.first_name = parts[0]
+                    dept_user.last_name = " ".join(parts[1:]) if len(parts) > 1 else ""
+                elif head_name:
+                    parts = head_name.split()
+                    dept_user.first_name = parts[0]
+                    dept_user.last_name = " ".join(parts[1:]) if len(parts) > 1 else ""
+                dept_user.save()
+
+                # Revoke / blacklist existing JWT refresh tokens
+                try:
+                    from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
+                    for token in OutstandingToken.objects.filter(user=dept_user):
+                        BlacklistedToken.objects.get_or_create(token=token)
+                except Exception as e:
+                    logger.warning(f"Could not blacklist tokens for user {dept_user}: {e}")
 
         # Record contact history
         DepartmentContactHistory.objects.create(
             department=dept,
+            old_name=old_name,
+            new_name=dept.head_name or dept.head_name_en,
             old_phone=old_phone,
-            new_phone=new_phone,
-            changed_by=request.user,
+            new_phone=dept.head_phone,
+            reason=reason,
+            changed_by=request.user if request.user and request.user.is_authenticated else None,
             confirmation_code='OVRIDE',
             status=DepartmentContactHistory.Status.CONFIRMED,
             confirmed_at=timezone.now()
         )
 
-        from .models import AuditLog
         AuditLog.objects.create(
             action=AuditLog.Action.CONTACT_CHANGE,
-            performed_by=request.user,
+            performed_by=request.user if request.user and request.user.is_authenticated else None,
             target_entity="Department",
             target_id=str(dept.id),
             details={
                 'department': dept.name,
+                'old_name': old_name,
+                'new_name': dept.head_name,
                 'old_phone': old_phone,
                 'new_phone': new_phone,
                 'reason': reason,
+                'password_reset': bool(temp_pass),
                 'override': True
             }
         )
 
-        return Response({
+        resp_data = {
             'message': "Department contact details updated successfully via Super Admin override.",
-            'department': DepartmentSerializer(dept).data
-        }, status=status.HTTP_200_OK)
+            'department': DepartmentSerializer(dept).data,
+        }
+        if temp_pass:
+            resp_data['temp_password'] = temp_pass
+            resp_data['password_reset'] = True
+
+        return Response(resp_data, status=status.HTTP_200_OK)
 
     @extend_schema(tags=['Masterdata'], responses={200: OpenApiResponse(description="Temporary password generated.")})
     @action(detail=True, methods=['post'], url_path='reset-password')

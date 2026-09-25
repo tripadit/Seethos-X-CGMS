@@ -153,16 +153,31 @@ cd /Users/adittripathi/Downloads/CGMS
 
 ---
 
-## 7. Default Credentials
+## 7. Official Municipal Credentials (Staff & Department Profiles)
 
-| Portal / Role | URL | Username / Identifier | Password |
+All staff and department head credentials are stored securely in `backend/initial_credentials.txt` (file mode `0600`).
+Staff portal URL: **`http://localhost:5174`**
+
+| Department / Role | Username | Temporary Password | Contact Person & Designation |
 |:---|:---|:---|:---|
-| **Super Admin** | `http://localhost:5174` | `admin` | Check `ADMIN_PASSWORD` in `backend/.env` |
-| **Dept Head (Roads)** | `http://localhost:5174` | `dept_roads` | `StaffPass123!` |
-| **Dept Head (Water)** | `http://localhost:5174` | `dept_water` | `StaffPass123!` |
-| **Dept Head (Electricity)** | `http://localhost:5174` | `dept_electricity` | `StaffPass123!` |
-| **Dept Head (Sanitation)** | `http://localhost:5174` | `dept_waste` | `StaffPass123!` |
-| **Dept Head (Education)** | `http://localhost:5174` | `dept_education` | `StaffPass123!` |
-| **Dept Head (Health)** | `http://localhost:5174` | `dept_health` | `StaffPass123!` |
-| **Dept Head (Streetlights)** | `http://localhost:5174` | `dept_lighting` | `StaffPass123!` |
-| **Citizen** | `http://localhost:5173` | Any 10-digit phone (e.g. `9867071401`) | 6-digit OTP received via SMS |
+| **Super Admin** | `admin` | `Admin@yuSJ4UTuaEqCIZl5inM!` | Municipal SuperAdmin |
+| **1. Urban Development & Infrastructure** | `dept-urban-infra` | `Cgms@Ug_E7uAvwT5-tPLm#` | सुनिल महर्जन (बरिष्ठ इन्जिनियर) |
+| **2. Environment & Sanitation** | `dept-sanitation` | `Cgms@XBfqqYyH7_KFSAEY#` | बिनोद पाठक (वातावरण अधिकृत) |
+| **3. Public Health** | `dept-health` | `Cgms@ViJPJhkbnAswq8Nt#` | रेवतीराज कार्की (जनस्वास्थ्य निरीक्षक) |
+| **4. Education, Youth & Sports** | `dept-education` | `Cgms@U1BDhiYD78n7lqRE#` | ललित विक्रम सिंह (शिक्षा अधिकृत) |
+| **5. Administration** | `dept-admin` | `Cgms@pK-Yruik0rDn9_1F#` | महेश प्रसाद पाठक (प्रशासन अधिकृत) |
+| **6. Revenue Management** | `dept-revenue` | `Cgms@5U7_f9ql6Uy8pwIM#` | सन्जय ढुंगाना (राजस्व अधिकृत) |
+| **7. Vital Registration** | `dept-vital-reg` | `Cgms@SRpPNP3t0Em5jNot#` | दुर्गा कार्की (पंजीकरण अधिकृत) |
+| **8. Social Inclusion** | `dept-social-inclusion` | `Cgms@dh3va9dQtBD8zacs#` | पुष्पा बम (महिला तथा बालबालिका अधिकृत) |
+| **9. Municipal Police** | `dept-police` | `Cgms@D7mv0JZtYjoMVgPi#` | दिनेश देउजा (नगर प्रहरी प्रमुख) |
+| **10. Disaster Management** | `dept-disaster` | `Cgms@a4yKdRFWii-jm1C5#` | भोलाराज ढुंगाना (विपद व्यवस्थापन अधिकृत) |
+| **11. Agriculture** | `dept-agriculture` | `Cgms@3gwlmYdMIuiEsGBo#` | मेनका तिवारी भट्टराई (कृषि अधिकृत) |
+| **12. Livestock & Animals** | `dept-livestock` | `Cgms@VN1BolXGij1rpsBX#` | ओम कुमारी गुरुङ (पशु विकास अधिकृत) |
+| **13. Public Land Protection** | `dept-public-land` | `Cgms@YyGdf_2mOsAPxKTZ#` | सावित्रा गौतम (जग्गा संरक्षण अधिकृत) |
+| **14. Industry & Tourism** | `dept-tourism` | `Cgms@hlk_KjNPOpSyVIrH#` | सत्यराज जोशी (उद्योग तथा पर्यटन अधिकृत) |
+| **15. Economic Development** | `dept-economic-dev` | `Cgms@EzISBGWx5rUMwmB4#` | केदार कुमार खड्का (आर्थिक विकास अधिकृत) |
+| **16. Planning, Monitoring & Eval** | `dept-planning` | `Cgms@s5s38tSEcESQSVvB#` | युवराज विष्ट (योजना तथा अनुगमन अधिकृत) |
+| **17. Judicial Committee** | `dept-judicial` | `Cgms@VVM6Gvr-zDTqiszs#` | मणि राम राई (न्यायिक समिति सचिव) |
+| **18. Information Technology (IT)** | `dept-it` | `Cgms@3ZXKQdkqrJPj1v6l#` | शान्त पौडेल (सूचना प्रविधि अधिकृत) |
+| **19. Employment Service Centre** | `dept-employment` | `Cgms@R7ahOAZ4oXeDqAZB#` | राजिव गौतम (रोजगार संयोजक) |
+| **20. Cooperatives** | `dept-cooperatives` | `Cgms@FNS9SMsMRF4j6Etd#` | भारती मिश्र (सहकारी अधिकृत) |

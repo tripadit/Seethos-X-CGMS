@@ -62,3 +62,5 @@ backups/*.dump
 backend/masterdata/data/department_contacts_real.csv
 backend/initial_credentials.txt
 initial_credentials.txt
+backend/partner_keys.txt
+partner_keys.txt

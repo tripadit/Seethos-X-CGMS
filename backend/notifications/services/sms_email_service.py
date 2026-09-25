@@ -196,7 +196,9 @@ def send_sparrow_sms(
                     'response_code': 200,
                     'count': data.get('count', 1),
                     'mock': False,
-                    'error': None
+                    'error': None,
+                    'sms_parts': sms_parts,
+                    'response_data': data
                 }
 
             # Known Sparrow Permanent Error Codes: 1002, 1008, 1011, 1013
