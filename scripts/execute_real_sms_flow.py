@@ -33,6 +33,18 @@ from notifications.services.sms_email_service import check_sparrow_sms_credit
 
 BASE_URL = "http://localhost:8000/api/v1"
 
+if not getattr(settings, 'SPARROW_SMS_USE_MOCK', False):
+    print("\n[REFUSAL] SPARROW_SMS_USE_MOCK is False. Refusing to run script to prevent live SMS dispatch.")
+    sys.exit(1)
+if not getattr(settings, 'DEBUG', False):
+    print("\n[REFUSAL] DEBUG is False. Refusing to run script outside dev mode.")
+    sys.exit(1)
+db_name = settings.DATABASES['default']['NAME']
+dev_db_patterns = ['cgms_db', 'test', 'dev', 'local']
+if not any(pattern in db_name.lower() for pattern in dev_db_patterns) or any(prod in db_name.lower() for prod in ['prod', 'live']):
+    print(f"\n[REFUSAL] Database '{db_name}' is not recognized as a dev/test database. Refusing to run.")
+    sys.exit(1)
+
 def run_real_flow():
     print("=" * 70)
     print("STARTING CGMS PRODUCTION SPARROW SMS LIVE FLOW (REAL)")

@@ -161,6 +161,23 @@ def send_sparrow_sms(
                 'sms_parts': sms_parts
             }
 
+    # 3b. Test Phone Rejection Guard:
+    # Any phone starting with TEST_PHONE_PREFIXES is strictly rejected by the real send path
+    TEST_PHONE_PREFIXES = ('980000', '981122', '982233', '989999')
+    if clean_recipient.startswith(TEST_PHONE_PREFIXES):
+        err = f"Safety Block: Real SMS cannot be dispatched to test phone {clean_recipient} (test prefix rejected)."
+        logger.error(f"[Sparrow SMS Test Phone Blocked] {err}")
+        return {
+            'success': False,
+            'channel': 'SMS',
+            'response_code': 400,
+            'status': 'blocked',
+            'reason': 'TEST_PHONE_PREFIX_REJECTED',
+            'error': err,
+            'mock': False,
+            'sms_parts': sms_parts
+        }
+
     # 4. Real HTTP POST to Sparrow SMS Gateway
     api_url = getattr(settings, 'SPARROW_SMS_API_URL', 'https://api.sparrowsms.com/v2/sms/')
     from_sender = getattr(settings, 'SPARROW_SMS_FROM', 'TheAlert').strip()

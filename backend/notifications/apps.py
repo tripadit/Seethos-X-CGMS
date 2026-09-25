@@ -48,6 +48,24 @@ def production_safety_check(app_configs, force=False, **kwargs):
                     id="notifications.E001"
                 )
             )
+
+        # Check production URLs (must not be empty and must not contain localhost)
+        public_tracking = getattr(settings, 'PUBLIC_TRACKING_BASE_URL', '').strip()
+        staff_portal = getattr(settings, 'STAFF_PORTAL_URL', '').strip()
+        url_errors = []
+        if not public_tracking or 'localhost' in public_tracking.lower():
+            url_errors.append(f"PUBLIC_TRACKING_BASE_URL ({public_tracking or 'MISSING'}) cannot be empty or contain 'localhost'")
+        if not staff_portal or 'localhost' in staff_portal.lower():
+            url_errors.append(f"STAFF_PORTAL_URL ({staff_portal or 'MISSING'}) cannot be empty or contain 'localhost'")
+
+        if url_errors:
+            errors.append(
+                Error(
+                    f"Production safety check failed (DEBUG=False). Refusing to start with invalid URLs: {'; '.join(url_errors)}",
+                    hint="Set valid non-localhost production URLs for PUBLIC_TRACKING_BASE_URL and STAFF_PORTAL_URL in .env.",
+                    id="notifications.E002"
+                )
+            )
     return errors
 
 

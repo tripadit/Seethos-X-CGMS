@@ -18,7 +18,7 @@ if not SECRET_KEY:
 
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.environ.get('DEBUG', 'True').lower() in ('1', 'true', 'yes')
+DEBUG = os.environ.get('DEBUG', 'False').lower() in ('1', 'true', 'yes')
 
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get('ALLOWED_HOSTS', '*').split(',') if h.strip()]
 
@@ -136,6 +136,9 @@ if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_CONTENT_TYPE_NOSNIFF = True
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+TEST_RUNNER = 'cgms_project.test_runner.CgmsTestRunner'
 
 
 # CORS configuration
@@ -216,9 +219,18 @@ MOCK_EMAIL_SUCCESS = os.environ.get('MOCK_EMAIL_SUCCESS', 'true').lower() in ('1
 
 # Operational Flags (SMS-Only vs WhatsApp)
 WHATSAPP_ENABLED = os.environ.get('WHATSAPP_ENABLED', 'false').lower() in ('1', 'true', 'yes')
-STAFF_PORTAL_BASE_URL = os.environ.get('STAFF_PORTAL_BASE_URL', 'http://localhost:5174')
+STAFF_PORTAL_URL = os.environ.get('STAFF_PORTAL_URL') or os.environ.get('STAFF_PORTAL_BASE_URL', 'http://localhost:5174')
+STAFF_PORTAL_BASE_URL = STAFF_PORTAL_URL
 SUPER_ADMIN_PHONE = os.environ.get('SUPER_ADMIN_PHONE', '9705689558')
 SMS_ALLOWLIST = [p.strip() for p in os.environ.get('SMS_ALLOWLIST', '').split(',') if p.strip()]
+
+# Force mock mode and synchronous Celery during test runs regardless of .env
+import sys
+if 'test' in sys.argv:
+    SPARROW_SMS_USE_MOCK = True
+    WHATSAPP_USE_MOCK = True
+    CELERY_TASK_ALWAYS_EAGER = True
+    CELERY_TASK_STORE_EAGER_RESULT = True
 
 # Operator and Service Identification (Seethos Inc. operates the service for Budhanilkantha Municipality)
 WHATSAPP_OPERATOR_NAME = os.environ.get('WHATSAPP_OPERATOR_NAME', 'CGMS by Seethos Inc.')

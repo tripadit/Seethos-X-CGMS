@@ -17,13 +17,21 @@ from notifications.sms_templates import (
     citizen_resolved_template,
 )
 
+if not getattr(settings, 'SPARROW_SMS_USE_MOCK', False):
+    print("\n[REFUSAL] SPARROW_SMS_USE_MOCK is False. Refusing to run script to prevent live SMS dispatch.")
+    sys.exit(1)
+if not getattr(settings, 'DEBUG', False):
+    print("\n[REFUSAL] DEBUG is False. Refusing to run script outside dev mode.")
+    sys.exit(1)
+db_name = settings.DATABASES['default']['NAME']
+dev_db_patterns = ['cgms_db', 'test', 'dev', 'local']
+if not any(pattern in db_name.lower() for pattern in dev_db_patterns) or any(prod in db_name.lower() for prod in ['prod', 'live']):
+    print(f"\n[REFUSAL] Database '{db_name}' is not recognized as a dev/test database. Refusing to run.")
+    sys.exit(1)
+
 def run_real_sms_verification():
     target_phone = "9867071401"
     print(f"\n{'='*70}\n[REAL SMS CHECK] Initiating Real Sparrow SMS Gateway Check for {target_phone}\n{'='*70}")
-
-    # Temporarily override settings in memory for this verification run
-    settings.SPARROW_SMS_USE_MOCK = False
-    settings.SMS_ALLOWLIST = [target_phone]
 
     # Detect current public IP
     public_ip = "Unknown"

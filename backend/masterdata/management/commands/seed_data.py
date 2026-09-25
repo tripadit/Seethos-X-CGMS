@@ -510,6 +510,13 @@ CATEGORIES_DATA = [
 class Command(BaseCommand):
     help = "Seeds Budhanilkantha Municipality Wards, 20 Municipal Departments with shared phone 9705689558, Categories, and secure Credentials."
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--deactivate-unlisted',
+            action='store_true',
+            help='Deactivate departments not in the official seed list and reassign their complaints/categories'
+        )
+
     def handle(self, *args, **options):
         self.stdout.write("Seeding Budhanilkantha Municipality Wards...")
         
@@ -554,7 +561,7 @@ class Command(BaseCommand):
             old_name = existing_dept.head_name if existing_dept else ''
             old_phone = existing_dept.head_phone if existing_dept else ''
 
-            dept_obj, _ = Department.objects.update_or_create(
+            dept_obj, dept_created = Department.objects.update_or_create(
                 code=d['code'],
                 defaults={
                     'name': d['name'],
@@ -570,25 +577,31 @@ class Command(BaseCommand):
             )
             created_departments[d['code']] = dept_obj
 
-            # Record contact history with required reason
-            DepartmentContactHistory.objects.create(
-                department=dept_obj,
-                old_name=old_name,
-                new_name=d['head_name'],
-                old_phone=old_phone or d['phone'],
-                new_phone=d['phone'],
-                reason="Corrected seed data from municipality staff page",
-                confirmation_code='SEED',
-                status=DepartmentContactHistory.Status.CONFIRMED,
-                confirmed_at=timezone.now()
+            # Record contact history ONLY if newly created or if contact person/phone actually changed
+            has_changed = (
+                dept_created
+                or (old_name and old_name != d['head_name'])
+                or (old_phone and old_phone != d['phone'])
             )
+            if has_changed:
+                DepartmentContactHistory.objects.create(
+                    department=dept_obj,
+                    old_name=old_name,
+                    new_name=d['head_name'],
+                    old_phone=old_phone or d['phone'],
+                    new_phone=d['phone'],
+                    reason="Corrected seed data from municipality staff page",
+                    confirmation_code='SEED',
+                    status=DepartmentContactHistory.Status.CONFIRMED,
+                    confirmed_at=timezone.now()
+                )
 
             # Preserve existing credentials if recorded, otherwise generate new
             temp_pass = existing_creds.get(d['username']) or f"Cgms@{secrets.token_urlsafe(12)}#"
             first_name = d['head_name_en'].split()[0]
             last_name = " ".join(d['head_name_en'].split()[1:]) if len(d['head_name_en'].split()) > 1 else ""
 
-            user, created = User.objects.update_or_create(
+            user, user_created = User.objects.update_or_create(
                 username=d['username'],
                 defaults={
                     'first_name': first_name,
@@ -601,7 +614,7 @@ class Command(BaseCommand):
                     'is_phone_verified': True,
                 }
             )
-            if created or not user.has_usable_password() or existing_creds.get(d['username']):
+            if user_created or not user.has_usable_password():
                 user.set_password(temp_pass)
                 user.save()
 
@@ -617,17 +630,18 @@ class Command(BaseCommand):
             })
             self.stdout.write(f"  - [{d['id']}] {d['name_ne']} / {d['name']} -> {d['username']}")
 
-        # Ensure any legacy dummy departments not in the official 20 are deactivated
-        valid_dept_codes = [d['code'] for d in DEPARTMENTS_DATA]
-        legacy_depts = Department.objects.exclude(code__in=valid_dept_codes)
-        if legacy_depts.exists():
-            urban_dept = created_departments.get('DEPT_URBAN_INFRA')
-            for ld in legacy_depts:
-                Complaint.objects.filter(department=ld).update(department=urban_dept)
-                Category.objects.filter(default_department=ld).update(default_department=urban_dept)
-                ld.is_active = False
-                ld.save(update_fields=['is_active'])
-            self.stdout.write(f"  - Deactivated {legacy_depts.count()} legacy departments not in official list.")
+        # Handle unlisted departments ONLY with explicit --deactivate-unlisted flag
+        if options.get('deactivate_unlisted', False):
+            valid_dept_codes = [d['code'] for d in DEPARTMENTS_DATA]
+            legacy_depts = Department.objects.exclude(code__in=valid_dept_codes)
+            if legacy_depts.exists():
+                urban_dept = created_departments.get('DEPT_URBAN_INFRA')
+                for ld in legacy_depts:
+                    Complaint.objects.filter(department=ld).update(department=urban_dept)
+                    Category.objects.filter(default_department=ld).update(default_department=urban_dept)
+                    ld.is_active = False
+                    ld.save(update_fields=['is_active'])
+                self.stdout.write(f"  - Deactivated {legacy_depts.count()} legacy departments not in official list.")
 
         self.stdout.write("Seeding 25 Grievance Categories (mapped to 20 Departments + 'Other / Not sure')...")
         for cat in CATEGORIES_DATA:
@@ -648,8 +662,7 @@ class Command(BaseCommand):
             self.stdout.write(f"  - Category: {cat_obj.name} -> {cat_obj.default_department or 'Super Admin Queue'}")
 
         self.stdout.write("Configuring Super Admin Account...")
-        admin_temp_pass = f"Admin@{secrets.token_urlsafe(14)}!"
-        admin, _ = User.objects.update_or_create(
+        admin, admin_created = User.objects.update_or_create(
             username='admin',
             defaults={
                 'first_name': 'Municipal',
@@ -663,8 +676,10 @@ class Command(BaseCommand):
                 'must_change_password': True,
             }
         )
-        admin.set_password(admin_temp_pass)
-        admin.save()
+        admin_temp_pass = existing_creds.get('admin') or f"Admin@{secrets.token_urlsafe(14)}!"
+        if admin_created or not admin.has_usable_password():
+            admin.set_password(admin_temp_pass)
+            admin.save()
 
         # Write credentials strictly to gitignored backend/initial_credentials.txt
         creds_file = Path(__file__).resolve().parent.parent.parent.parent / 'initial_credentials.txt'

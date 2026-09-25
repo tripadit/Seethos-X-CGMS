@@ -75,6 +75,14 @@ class NotificationLog(models.Model):
                     self.recipient_name = self.complaint.department.head_name or self.complaint.department.name
             except Exception:
                 pass
+
+        # Ensure OTP codes are NEVER stored in plaintext in NotificationLog
+        if self.content:
+            import re
+            is_otp_type = 'OTP' in (self.message_type or '').upper() or 'otp' in self.content.lower() or 'प्रमाणीकरण' in self.content
+            if is_otp_type:
+                self.content = re.sub(r'\b\d{6}\b', '******', self.content)
+
         super().save(*args, **kwargs)
 
 

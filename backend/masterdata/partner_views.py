@@ -80,7 +80,7 @@ class PartnerOTPRequestView(views.APIView):
         )
 
         resp_data = {'message': 'Verification code sent to citizen via SMS.', 'phone': phone}
-        if getattr(settings, 'DEBUG', False) is True:
+        if getattr(settings, 'DEBUG', False) is True and getattr(settings, 'SPARROW_SMS_USE_MOCK', False) is True:
             resp_data['debug_otp'] = otp.code
 
         return Response(resp_data, status=status.HTTP_200_OK)

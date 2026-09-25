@@ -19,7 +19,8 @@ def get_tracking_url(token: str) -> str:
 
 
 def get_staff_portal_url() -> str:
-    return getattr(settings, 'STAFF_PORTAL_BASE_URL', 'http://localhost:5174').rstrip('/')
+    url = getattr(settings, 'STAFF_PORTAL_URL', None) or getattr(settings, 'STAFF_PORTAL_BASE_URL', 'http://localhost:5174')
+    return url.rstrip('/')
 
 
 # 1. Citizen Login OTP

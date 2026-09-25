@@ -21,16 +21,24 @@ class CitizenAuthenticationTests(TestCase):
         self.phone = f"98{random.randint(10000000, 99999999)}"
 
     def test_otp_request_and_debug_otp_behavior(self):
-        # Under DEBUG=True, debug_otp should be returned
-        with override_settings(DEBUG=True):
+        # Under DEBUG=True and SPARROW_SMS_USE_MOCK=True, debug_otp should be returned
+        with override_settings(DEBUG=True, SPARROW_SMS_USE_MOCK=True):
             resp = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": self.phone}, format="json")
             self.assertEqual(resp.status_code, status.HTTP_200_OK)
             self.assertIn("debug_otp", resp.data)
             self.assertEqual(len(resp.data["debug_otp"]), 6)
 
+        # Under DEBUG=True but SPARROW_SMS_USE_MOCK=False, debug_otp must NOT be returned
+        with override_settings(DEBUG=True, SPARROW_SMS_USE_MOCK=False):
+            phone2 = f"98{random.randint(10000000, 99999999)}"
+            resp = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": phone2}, format="json")
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+            self.assertNotIn("debug_otp", resp.data)
+
         # Under DEBUG=False, debug_otp must NEVER be returned
-        with override_settings(DEBUG=False):
-            resp = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": self.phone}, format="json")
+        with override_settings(DEBUG=False, SPARROW_SMS_USE_MOCK=True):
+            phone3 = f"98{random.randint(10000000, 99999999)}"
+            resp = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": phone3}, format="json")
             self.assertEqual(resp.status_code, status.HTTP_200_OK)
             self.assertNotIn("debug_otp", resp.data)
 

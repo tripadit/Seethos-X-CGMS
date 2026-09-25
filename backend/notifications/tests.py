@@ -1833,4 +1833,93 @@ class WhatsAppProductionReadinessTests(TestCase):
             self.assertEqual(post_res.status_code, status.HTTP_200_OK)
             self.assertTrue(post_res.data['health']['is_token_valid'])
 
+    # -------------------------------------------------------------
+    # 9. Test Runner Sparrow HTTP Safety Guard
+    # -------------------------------------------------------------
+    def test_09_sparrow_http_safety_guard_blocks_real_api_in_tests(self):
+        import requests
+        with self.assertRaises(RuntimeError) as ctx:
+            requests.get("https://api.sparrowsms.com/v2/sms/")
+        self.assertIn("CRITICAL SAFETY GUARD", str(ctx.exception))
+
+    # -------------------------------------------------------------
+    # 10. OTP Plaintext Masking in NotificationLog
+    # -------------------------------------------------------------
+    def test_10_notification_log_never_stores_plaintext_otp(self):
+        # 1. English OTP text
+        log1 = NotificationLog.objects.create(
+            recipient="9841112233",
+            channel_attempted=NotificationLog.Channel.SMS,
+            message_type="CITIZEN_LOGIN_OTP",
+            content="Budhanilkantha Mun. CGMS: Your OTP is 584920. Valid for 10 mins.",
+            status=NotificationLog.Status.SENT
+        )
+        self.assertNotIn("584920", log1.content)
+        self.assertIn("Your OTP is ******", log1.content)
+
+        # 2. Nepali OTP text
+        log2 = NotificationLog.objects.create(
+            recipient="9841112233",
+            channel_attempted=NotificationLog.Channel.SMS,
+            message_type="DEPT_PHONE_CONFIRMATION_OTP",
+            content="बूढानीलकण्ठ न.पा. गुनासो: तपाईंको प्रमाणीकरण OTP 938471 हो।",
+            status=NotificationLog.Status.SENT
+        )
+        self.assertNotIn("938471", log2.content)
+        self.assertIn("******", log2.content)
+
+    # -------------------------------------------------------------
+    # 11. Production URLs Safety Check
+    # -------------------------------------------------------------
+    def test_11_production_url_safety_check_rejects_localhost(self):
+        with override_settings(
+            DEBUG=False,
+            WHATSAPP_USE_MOCK=False,
+            SPARROW_SMS_USE_MOCK=False,
+            WHATSAPP_ACCESS_TOKEN='tok',
+            WHATSAPP_PHONE_NUMBER_ID='num',
+            WHATSAPP_BUSINESS_ACCOUNT_ID='waba',
+            WHATSAPP_APP_SECRET='sec',
+            SPARROW_SMS_TOKEN='sp',
+            SPARROW_SMS_FROM='CGMS',
+            PUBLIC_TRACKING_BASE_URL='http://localhost:5173',
+            STAFF_PORTAL_URL='http://localhost:5174'
+        ):
+            errors = production_safety_check(None, force=True)
+            self.assertTrue(any('PUBLIC_TRACKING_BASE_URL' in e.msg for e in errors))
+            self.assertTrue(any('STAFF_PORTAL_URL' in e.msg for e in errors))
+
+        # Valid production URLs pass
+        with override_settings(
+            DEBUG=False,
+            WHATSAPP_USE_MOCK=False,
+            SPARROW_SMS_USE_MOCK=False,
+            WHATSAPP_ACCESS_TOKEN='tok',
+            WHATSAPP_PHONE_NUMBER_ID='num',
+            WHATSAPP_BUSINESS_ACCOUNT_ID='waba',
+            WHATSAPP_APP_SECRET='sec',
+            SPARROW_SMS_TOKEN='sp',
+            SPARROW_SMS_FROM='CGMS',
+            PUBLIC_TRACKING_BASE_URL='https://cgms.budhanilkanthamun.gov.np',
+            STAFF_PORTAL_URL='https://cgms.budhanilkanthamun.gov.np/staff'
+        ):
+            errors_valid = production_safety_check(None, force=True)
+            self.assertEqual(len(errors_valid), 0)
+
+    # -------------------------------------------------------------
+    # 12. Test Phone Prefix Rejection Guard
+    # -------------------------------------------------------------
+    def test_12_test_phone_prefixes_blocked_from_real_send(self):
+        from notifications.services.sms_email_service import send_sparrow_sms
+        # When mock is False, real send path must block test prefixes
+        with override_settings(SPARROW_SMS_USE_MOCK=False, SPARROW_SMS_TOKEN='token'):
+            res = send_sparrow_sms(
+                recipient="9800000001",
+                message_type="CITIZEN_LOGIN_OTP",
+                content="Test content"
+            )
+            self.assertFalse(res['success'])
+            self.assertEqual(res['status'], 'blocked')
+            self.assertEqual(res['reason'], 'TEST_PHONE_PREFIX_REJECTED')
+
 
