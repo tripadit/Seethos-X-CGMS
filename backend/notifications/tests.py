@@ -11,13 +11,16 @@ from rest_framework import status
 from authentication.models import User, Citizen
 from masterdata.models import Ward, Department, Category
 from grievances.models import Complaint, DepartmentReplyLog, OutboundWhatsAppMessage
-from notifications.models import NotificationLog, UnmatchedWhatsAppReply
-from notifications.tasks import send_notification_task
+from notifications.models import NotificationLog, UnmatchedWhatsAppReply, WhatsAppConversationWindow, WhatsAppHealthStatus
+from notifications.tasks import send_notification_task, check_whatsapp_health_task
+from notifications.apps import production_safety_check
 from notifications.services.whatsapp_service import (
     normalize_phone_number,
     build_template_payload,
     send_whatsapp_message,
-    get_meta_template_definitions
+    send_whatsapp_freeform_message,
+    get_meta_template_definitions,
+    check_meta_whatsapp_health
 )
 from notifications.services.sms_email_service import (
     normalize_sparrow_phone,
@@ -133,12 +136,13 @@ class WhatsAppIntegrationTests(TestCase):
 
         # Verify template definitions export
         templates = get_meta_template_definitions()
-        self.assertEqual(len(templates), 4)
+        self.assertEqual(len(templates), 8)
         names = [t['name'] for t in templates]
         self.assertIn('cgms_citizen_confirmation', names)
         self.assertIn('cgms_dept_notification', names)
         self.assertIn('cgms_dept_reply_reminder', names)
         self.assertIn('cgms_citizen_status_update', names)
+
 
     # -------------------------------------------------------------
     # 3. Real HTTP calls to Meta Cloud API (Mocked network layer)
@@ -1183,4 +1187,559 @@ class SparrowSMSIntegrationTests(TestCase):
         self.assertEqual(res['status'], 'SENT')
         log = NotificationLog.objects.get(id=res['log_id'])
         self.assertEqual(log.sms_parts, parts_dev_long)
+
+
+class WhatsAppProductionReadinessTests(TestCase):
+    def setUp(self):
+        from django.core.management import call_command
+        self.client = APIClient()
+
+        # Seed Ward
+        self.ward = Ward.objects.create(
+            number=1,
+            name='Budhanilkantha Ward 1',
+            municipality_name='Budhanilkantha Municipality',
+            boundary=Polygon([
+                (85.3700, 27.7800),
+                (85.3800, 27.7800),
+                (85.3800, 27.7900),
+                (85.3700, 27.7900),
+                (85.3700, 27.7800),
+            ])
+        )
+
+        # Seed Department & Head User
+        self.dept = Department.objects.create(
+            name='Department of Environment & Waste Management',
+            code='DEPT_ENV',
+            head_name='Er. Sarita Sharma',
+            head_phone='+9779867071401',
+            is_active=True,
+            is_phone_confirmed=True
+        )
+
+        self.dept_user = User.objects.create_user(
+            username='dept_head_sarita',
+            password='TestPassword123!',
+            role=User.Role.DEPT_HEAD,
+            phone='+9779867071401',
+            department=self.dept,
+            is_phone_verified=True
+        )
+
+        # Super Admin
+        self.admin_user = User.objects.create_superuser(
+            username='super_admin',
+            email='admin@example.com',
+            password='AdminPassword123!'
+        )
+
+        # Citizen User & Citizen
+        self.citizen_user = User.objects.create_user(
+            username='citizen_user_9841998877',
+            first_name='Adit Tripathi',
+            phone='+9779841998877',
+            role=User.Role.CITIZEN,
+            is_phone_verified=True
+        )
+        self.citizen = Citizen.objects.create(
+            user=self.citizen_user,
+            phone='+9779841998877',
+            full_name='Adit Tripathi',
+            whatsapp_consent=True,
+            whatsapp_consent_at=timezone.now(),
+            preferred_language='en'
+        )
+
+        # Grievance Category
+        self.category = Category.objects.create(
+            name='Waste Collection & Sanitation',
+            code='WASTE_MGMT',
+            default_department=self.dept,
+            default_sla_hours=48,
+            default_reply_sla_hours=24,
+            default_priority='HIGH'
+        )
+
+        # Active Complaint
+        self.complaint = Complaint.objects.create(
+            token='CGMS-2026-TEST99',
+            citizen=self.citizen,
+            category=self.category,
+            department=self.dept,
+            title='Garbage collection truck missed schedule',
+            description='Waste pile near Ward 1 park entrance for 3 days.',
+            status=Complaint.Status.ASSIGNED,
+            priority=Complaint.Priority.HIGH,
+            effective_ward=self.ward,
+            language='en'
+        )
+
+    # -------------------------------------------------------------
+    # 1. Operator identity & branding
+    # -------------------------------------------------------------
+    def test_01_operator_settings_and_branding(self):
+        from django.conf import settings
+        self.assertEqual(settings.WHATSAPP_OPERATOR_NAME, "CGMS by Seethos Inc.")
+        self.assertIn("Budhanilkantha Municipality", settings.SERVICE_DESCRIPTION_EN)
+        self.assertIn("बूढानीलकण्ठ नगरपालिका", settings.SERVICE_DESCRIPTION_NE)
+
+        # Health endpoint exposes operator name and descriptions to Super Admin
+        self.client.force_authenticate(user=self.admin_user)
+        res = self.client.get('/api/v1/notifications/whatsapp/health/')
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data['operator_name'], "CGMS by Seethos Inc.")
+        self.assertEqual(res.data['service_description_en'], settings.SERVICE_DESCRIPTION_EN)
+        self.assertEqual(res.data['service_description_ne'], settings.SERVICE_DESCRIPTION_NE)
+
+    # -------------------------------------------------------------
+    # 2. Template schema compliance in docs/whatsapp_templates.json
+    # -------------------------------------------------------------
+    def test_02_template_schema_compliance_meta_format(self):
+        import os, re
+        from django.conf import settings
+        from django.core.management import call_command
+
+        templates_path = os.path.join(settings.BASE_DIR, '..', 'docs', 'whatsapp_templates.json')
+        self.assertTrue(os.path.exists(templates_path), f"Templates file missing: {templates_path}")
+
+        with open(templates_path, 'r', encoding='utf-8') as f:
+            templates = json.load(f)
+
+        self.assertEqual(len(templates), 8, "Expected exactly 8 templates (4 English + 4 Nepali).")
+
+        expected_names = {
+            'cgms_citizen_confirmation',
+            'cgms_dept_notification',
+            'cgms_dept_reply_reminder',
+            'cgms_citizen_status_update'
+        }
+
+        found_en = set()
+        found_ne = set()
+
+        for t in templates:
+            self.assertIn(t['name'], expected_names)
+            self.assertEqual(t['category'], 'UTILITY')
+            self.assertIn(t['language'], ['en', 'ne'])
+            if t['language'] == 'en':
+                found_en.add(t['name'])
+            else:
+                found_ne.add(t['name'])
+
+            # Validate components
+            comps = {c['type']: c for c in t['components']}
+            self.assertIn('BODY', comps)
+            self.assertIn('FOOTER', comps)
+
+            body_text = comps['BODY']['text']
+            # Rule: Cannot start with variable
+            self.assertFalse(body_text.strip().startswith('{{'), f"Template {t['name']} starts with variable!")
+            # Rule: Cannot end with variable
+            self.assertFalse(re.search(r'\{\{\d+\}\}\s*$', body_text), f"Template {t['name']} ends with variable!")
+            # Rule: No adjacent variables
+            self.assertFalse(re.search(r'\{\{\d+\}\}\s*\{\{\d+\}\}', body_text), f"Template {t['name']} has adjacent variables!")
+
+            # Rule: Footer is CGMS by Seethos Inc.
+            self.assertEqual(comps['FOOTER']['text'], "CGMS by Seethos Inc.")
+
+            # Rule: Department templates instruct reply in body
+            if 'dept' in t['name']:
+                self.assertTrue(
+                    "Reply directly to this message" in body_text or "सिधै जवाफ" in body_text,
+                    f"Dept template {t['name']} must include reply instructions in body"
+                )
+
+        self.assertEqual(found_en, expected_names)
+        self.assertEqual(found_ne, expected_names)
+
+        # Verify management command dry-run passes
+        call_command('submit_whatsapp_templates', dry_run=True)
+
+    # -------------------------------------------------------------
+    # 3. Delivery status handling (sent, delivered, read)
+    # -------------------------------------------------------------
+    def test_03_delivery_status_webhook_sent_delivered_read(self):
+        wamid = 'wamid.HBgLMjAyNjExMTExMRUCMRIA'
+
+        # Record outbound message
+        outbound = OutboundWhatsAppMessage.objects.create(
+            complaint=self.complaint,
+            wamid=wamid,
+            message_type=OutboundWhatsAppMessage.MessageType.STATUS_UPDATE,
+            recipient=self.citizen.phone,
+            content='Status update for your complaint.',
+            delivery_status=OutboundWhatsAppMessage.DeliveryStatus.QUEUED
+        )
+
+        notif_log = NotificationLog.objects.create(
+            complaint=self.complaint,
+            recipient=self.citizen.phone,
+            channel_attempted=NotificationLog.Channel.WHATSAPP,
+            message_type='STATUS_UPDATE',
+            content='Status update for your complaint.',
+            status=NotificationLog.Status.SENT,
+            whatsapp_message_id=wamid
+        )
+
+        app_secret = 'test_secret_key'
+        with override_settings(WHATSAPP_APP_SECRET=app_secret):
+            # 1. 'delivered' status event
+            delivered_payload = {
+                "object": "whatsapp_business_account",
+                "entry": [{
+                    "id": "WABA_123",
+                    "changes": [{
+                        "field": "messages",
+                        "value": {
+                            "messaging_product": "whatsapp",
+                            "statuses": [{
+                                "id": wamid,
+                                "status": "delivered",
+                                "timestamp": "1711234567",
+                                "recipient_id": "9779841998877"
+                            }]
+                        }
+                    }]
+                }]
+            }
+            body_bytes = json.dumps(delivered_payload).encode('utf-8')
+            sig = "sha256=" + hmac.new(app_secret.encode('utf-8'), body_bytes, hashlib.sha256).hexdigest()
+
+            resp = self.client.post(
+                '/api/v1/notifications/whatsapp/webhook/',
+                data=body_bytes,
+                content_type='application/json',
+                HTTP_X_HUB_SIGNATURE_256=sig
+            )
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+            self.assertEqual(resp.data['processed_statuses'], 1)
+
+            outbound.refresh_from_db()
+            notif_log.refresh_from_db()
+            self.assertEqual(outbound.delivery_status, OutboundWhatsAppMessage.DeliveryStatus.DELIVERED)
+            self.assertIsNotNone(outbound.delivered_at)
+            self.assertEqual(notif_log.delivery_status, 'delivered')
+
+            # 2. 'read' status event
+            read_payload = {
+                "object": "whatsapp_business_account",
+                "entry": [{
+                    "id": "WABA_123",
+                    "changes": [{
+                        "field": "messages",
+                        "value": {
+                            "messaging_product": "whatsapp",
+                            "statuses": [{
+                                "id": wamid,
+                                "status": "read",
+                                "timestamp": "1711234599",
+                                "recipient_id": "9779841998877"
+                            }]
+                        }
+                    }]
+                }]
+            }
+            body_read = json.dumps(read_payload).encode('utf-8')
+            sig_read = "sha256=" + hmac.new(app_secret.encode('utf-8'), body_read, hashlib.sha256).hexdigest()
+
+            resp_read = self.client.post(
+                '/api/v1/notifications/whatsapp/webhook/',
+                data=body_read,
+                content_type='application/json',
+                HTTP_X_HUB_SIGNATURE_256=sig_read
+            )
+            self.assertEqual(resp_read.status_code, status.HTTP_200_OK)
+
+            outbound.refresh_from_db()
+            notif_log.refresh_from_db()
+            self.assertEqual(outbound.delivery_status, OutboundWhatsAppMessage.DeliveryStatus.READ)
+            self.assertIsNotNone(outbound.read_at)
+            self.assertEqual(notif_log.delivery_status, 'read')
+
+    # -------------------------------------------------------------
+    # 4. Delivery 'failed' status triggers Sparrow SMS fallback
+    # -------------------------------------------------------------
+    @override_settings(SPARROW_SMS_USE_MOCK=True, MOCK_SPARROW_SMS_SUCCESS=True)
+    def test_04_delivery_failed_triggers_sparrow_sms_fallback_and_logs_meta_error(self):
+        wamid = 'wamid.HBgLMjAyNjExMTExMRUCMRIA_FAIL'
+
+        outbound = OutboundWhatsAppMessage.objects.create(
+            complaint=self.complaint,
+            wamid=wamid,
+            message_type=OutboundWhatsAppMessage.MessageType.STATUS_UPDATE,
+            recipient=self.citizen.phone,
+            content='Important grievance resolution update.',
+            delivery_status=OutboundWhatsAppMessage.DeliveryStatus.SENT
+        )
+
+        notif_log = NotificationLog.objects.create(
+            complaint=self.complaint,
+            recipient=self.citizen.phone,
+            channel_attempted=NotificationLog.Channel.WHATSAPP,
+            message_type='STATUS_UPDATE',
+            content='Important grievance resolution update.',
+            status=NotificationLog.Status.SENT,
+            whatsapp_message_id=wamid
+        )
+
+        app_secret = 'test_secret_fail'
+        failed_payload = {
+            "object": "whatsapp_business_account",
+            "entry": [{
+                "id": "WABA_123",
+                "changes": [{
+                    "field": "messages",
+                    "value": {
+                        "messaging_product": "whatsapp",
+                        "statuses": [{
+                            "id": wamid,
+                            "status": "failed",
+                            "timestamp": "1711234900",
+                            "recipient_id": "9779841998877",
+                            "errors": [{
+                                "code": 131056,
+                                "title": "Pairing rate limit reached",
+                                "message": "Too many messages sent to recipient without response."
+                            }]
+                        }]
+                    }
+                }]
+            }]
+        }
+
+        body = json.dumps(failed_payload).encode('utf-8')
+        sig = "sha256=" + hmac.new(app_secret.encode('utf-8'), body, hashlib.sha256).hexdigest()
+
+        with override_settings(WHATSAPP_APP_SECRET=app_secret):
+            resp = self.client.post(
+                '/api/v1/notifications/whatsapp/webhook/',
+                data=body,
+                content_type='application/json',
+                HTTP_X_HUB_SIGNATURE_256=sig
+            )
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+
+        outbound.refresh_from_db()
+        notif_log.refresh_from_db()
+
+        # Outbound status updated
+        self.assertEqual(outbound.delivery_status, OutboundWhatsAppMessage.DeliveryStatus.FAILED)
+        self.assertEqual(outbound.error_code, '131056')
+        self.assertTrue(outbound.fallback_sms_triggered)
+
+        # Fallback Sparrow SMS log created
+        fallback_log = NotificationLog.objects.filter(
+            recipient=self.citizen.phone,
+            fallback_used=True,
+            fallback_channel='SMS'
+        ).last()
+        self.assertIsNotNone(fallback_log)
+        self.assertEqual(fallback_log.status, NotificationLog.Status.FALLBACK_SENT)
+        self.assertEqual(fallback_log.meta_error_code, '131056')
+        self.assertIn('Dispatched via Sparrow SMS fallback', fallback_log.error_message)
+
+    # -------------------------------------------------------------
+    # 5. 24-Hour Customer Care Window Rule
+    # -------------------------------------------------------------
+    @override_settings(WHATSAPP_USE_MOCK=True, SPARROW_SMS_USE_MOCK=True, MOCK_SPARROW_SMS_SUCCESS=True)
+    def test_05_24_hour_customer_care_window_rule(self):
+        dept_phone = self.dept.head_phone
+        from datetime import timedelta
+
+        # Ensure no window exists or window expired > 24 hours ago
+        WhatsAppConversationWindow.objects.filter(phone__endswith='9867071401').delete()
+
+        # Freeform clarification message outside window -> SMS fallback
+        res_outside = send_notification_task(
+            recipient=dept_phone,
+            message_type='CLARIFICATION_REQUEST',
+            content='Please clarify which complaint your reply was intended for.'
+        )
+        self.assertEqual(res_outside['channel'], 'SMS')
+        self.assertTrue(res_outside.get('outside_24h_window'))
+
+        # Inbound message arrives via webhook from Department Head
+        app_secret = 'secret_window'
+        inbound_payload = {
+            "object": "whatsapp_business_account",
+            "entry": [{
+                "id": "WABA_123",
+                "changes": [{
+                    "field": "messages",
+                    "value": {
+                        "messaging_product": "whatsapp",
+                        "messages": [{
+                            "from": "9779867071401",
+                            "id": "wamid.INBOUND_001",
+                            "timestamp": "1711234950",
+                            "type": "text",
+                            "text": {"body": f"Regarding {self.complaint.token}: team on site."}
+                        }]
+                    }
+                }]
+            }]
+        }
+        body = json.dumps(inbound_payload).encode('utf-8')
+        sig = "sha256=" + hmac.new(app_secret.encode('utf-8'), body, hashlib.sha256).hexdigest()
+
+        with override_settings(WHATSAPP_APP_SECRET=app_secret):
+            resp = self.client.post(
+                '/api/v1/notifications/whatsapp/webhook/',
+                data=body,
+                content_type='application/json',
+                HTTP_X_HUB_SIGNATURE_256=sig
+            )
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+
+        # Verify window is now active (< 24 hours)
+        window = WhatsAppConversationWindow.objects.filter(phone__endswith='9867071401').first()
+        self.assertIsNotNone(window)
+        self.assertTrue(window.is_window_active())
+
+        # Sending free-form clarification message inside active window -> dispatched via WhatsApp!
+        res_inside = send_notification_task(
+            recipient=dept_phone,
+            message_type='CLARIFICATION_REQUEST',
+            content='Thank you for clarifying.'
+        )
+        self.assertEqual(res_inside['channel'], 'WHATSAPP')
+        self.assertEqual(res_inside['status'], 'SENT')
+
+    # -------------------------------------------------------------
+    # 6. Citizen WhatsApp consent gating (No consent -> SMS only)
+    # -------------------------------------------------------------
+    @override_settings(WHATSAPP_USE_MOCK=True, SPARROW_SMS_USE_MOCK=True, MOCK_SPARROW_SMS_SUCCESS=True)
+    def test_06_citizen_whatsapp_consent_gating(self):
+        # 1. Citizen WITH consent -> WhatsApp channel attempted
+        self.citizen.whatsapp_consent = True
+        self.citizen.save()
+
+        res_consented = send_notification_task(
+            recipient=self.citizen.phone,
+            message_type='CITIZEN_REGISTRATION',
+            content='Your grievance has been submitted.',
+            complaint_id=self.complaint.id
+        )
+        self.assertEqual(res_consented['channel'], 'WHATSAPP')
+        self.assertEqual(res_consented['status'], 'SENT')
+
+        # 2. Citizen WITHOUT consent -> WhatsApp bypassed, sent via SMS only
+        self.citizen.whatsapp_consent = False
+        self.citizen.whatsapp_consent_at = None
+        self.citizen.save()
+
+        res_unconsented = send_notification_task(
+            recipient=self.citizen.phone,
+            message_type='CITIZEN_REGISTRATION',
+            content='Your grievance has been submitted.',
+            complaint_id=self.complaint.id
+        )
+        self.assertEqual(res_unconsented['channel'], 'SMS')
+        self.assertEqual(res_unconsented['status'], 'SENT')
+        self.assertTrue(res_unconsented.get('no_whatsapp_consent'))
+
+        log = NotificationLog.objects.get(id=res_unconsented['log_id'])
+        self.assertEqual(log.channel_attempted, NotificationLog.Channel.SMS)
+        self.assertIn("did not consent to WhatsApp", log.error_message)
+
+    # -------------------------------------------------------------
+    # 7. Production safety checks (DEBUG=False refusals & debug_otp)
+    # -------------------------------------------------------------
+    def test_07_debug_false_safety_checks(self):
+        # Refuses start if mock flag is true
+        with override_settings(
+            DEBUG=False,
+            WHATSAPP_USE_MOCK=True,
+            SPARROW_SMS_USE_MOCK=False,
+            WHATSAPP_ACCESS_TOKEN='tok',
+            WHATSAPP_PHONE_NUMBER_ID='num',
+            WHATSAPP_BUSINESS_ACCOUNT_ID='waba',
+            WHATSAPP_APP_SECRET='sec',
+            SPARROW_SMS_TOKEN='sp',
+            SPARROW_SMS_FROM='CGMS'
+        ):
+            errors = production_safety_check(None, force=True)
+            self.assertEqual(len(errors), 1)
+            self.assertIn('Active mock flags', errors[0].msg)
+            self.assertIn('WHATSAPP_USE_MOCK', errors[0].msg)
+
+        # Refuses start if credentials missing
+        with override_settings(
+            DEBUG=False,
+            WHATSAPP_USE_MOCK=False,
+            SPARROW_SMS_USE_MOCK=False,
+            WHATSAPP_ACCESS_TOKEN='',
+            WHATSAPP_PHONE_NUMBER_ID='',
+            WHATSAPP_BUSINESS_ACCOUNT_ID='',
+            WHATSAPP_APP_SECRET='',
+            SPARROW_SMS_TOKEN='',
+            SPARROW_SMS_FROM=''
+        ):
+            errors_creds = production_safety_check(None, force=True)
+            self.assertEqual(len(errors_creds), 1)
+            self.assertIn('Missing required credentials', errors_creds[0].msg)
+
+        # Verify debug_otp is NEVER returned when DEBUG=False
+        with override_settings(DEBUG=False):
+            res_otp = self.client.post('/api/v1/auth/citizen/request-otp/', {'phone': '9841112233'})
+            self.assertEqual(res_otp.status_code, status.HTTP_200_OK)
+            self.assertNotIn('debug_otp', res_otp.data, "debug_otp MUST NOT leak when DEBUG=False!")
+
+        # Verify debug_otp is returned in development when DEBUG=True
+        with override_settings(DEBUG=True):
+            res_dev_otp = self.client.post('/api/v1/auth/citizen/request-otp/', {'phone': '9841112244'})
+            self.assertEqual(res_dev_otp.status_code, status.HTTP_200_OK)
+            self.assertIn('debug_otp', res_dev_otp.data)
+
+    # -------------------------------------------------------------
+    # 8. WhatsApp Health Task & Super Admin Health View
+    # -------------------------------------------------------------
+    def test_08_whatsapp_health_monitoring_and_alerts(self):
+        # 1. Mock health check
+        with override_settings(WHATSAPP_USE_MOCK=True):
+            result = check_whatsapp_health_task()
+            self.assertTrue(result['is_token_valid'])
+            self.assertEqual(result['quality_rating'], 'GREEN')
+            self.assertEqual(len(result['alerts']), 0)
+
+            latest = WhatsAppHealthStatus.objects.order_by('-last_checked_at').first()
+            self.assertIsNotNone(latest)
+            self.assertTrue(latest.is_token_valid)
+
+        # 2. Live health check with mock HTTP responses: Token Expired (Code 190)
+        with override_settings(
+            WHATSAPP_USE_MOCK=False,
+            WHATSAPP_ACCESS_TOKEN='expired_token_123',
+            WHATSAPP_PHONE_NUMBER_ID='phone_id_123',
+            WHATSAPP_BUSINESS_ACCOUNT_ID='waba_id_123'
+        ):
+            with patch('requests.get') as mock_get:
+                mock_resp = MagicMock()
+                mock_resp.status_code = 401
+                mock_resp.content = b'{"error":{"code":190,"message":"Access token has expired"}}'
+                mock_resp.headers = {'content-type': 'application/json'}
+                mock_resp.json.return_value = {
+                    "error": {"code": 190, "message": "Access token has expired"}
+                }
+                mock_get.return_value = mock_resp
+
+                check_whatsapp_health_task()
+                latest_exp = WhatsAppHealthStatus.objects.order_by('-last_checked_at').first()
+                self.assertFalse(latest_exp.is_token_valid)
+                self.assertTrue(any(a['type'] == 'TOKEN_EXPIRED' for a in latest_exp.alerts))
+
+        # 3. Super Admin Health Endpoint
+        self.client.force_authenticate(user=self.admin_user)
+        get_res = self.client.get('/api/v1/notifications/whatsapp/health/')
+        self.assertEqual(get_res.status_code, status.HTTP_200_OK)
+        self.assertIn('quality_rating', get_res.data)
+        self.assertIn('alerts', get_res.data)
+
+        # Trigger on-demand POST refresh
+        with override_settings(WHATSAPP_USE_MOCK=True):
+            post_res = self.client.post('/api/v1/notifications/whatsapp/health/')
+            self.assertEqual(post_res.status_code, status.HTTP_200_OK)
+            self.assertTrue(post_res.data['health']['is_token_valid'])
+
 

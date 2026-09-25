@@ -124,6 +124,7 @@ class ComplaintSubmitView(generics.CreateAPIView):
             requires_manual_review=requires_review,
             manual_review_reason=manual_review_reason,
             is_duplicate=is_duplicate,
+            language=data.get('language') or getattr(citizen, 'preferred_language', 'en'),
             image=data.get('image'),
             voice_note=data.get('voice_note'),
             assigned_at=None if is_duplicate else routing_info['assigned_at'],

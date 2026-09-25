@@ -87,6 +87,13 @@ class Complaint(models.Model):
     image = models.ImageField(upload_to='complaints/images/', null=True, blank=True)
     voice_note = models.FileField(upload_to='complaints/voice/', null=True, blank=True)
 
+    language = models.CharField(
+        max_length=10,
+        default='en',
+        choices=[('en', 'English'), ('ne', 'Nepali')],
+        help_text="Preferred language of complaint submitter."
+    )
+
     # Resolution & Proof
     resolution_proof = models.FileField(upload_to='complaints/resolutions/', null=True, blank=True)
     resolution_notes = models.TextField(blank=True)
@@ -287,6 +294,13 @@ class OutboundWhatsAppMessage(models.Model):
         CLARIFICATION = 'CLARIFICATION', 'Clarification Request'
         GENERAL = 'GENERAL', 'General Notification'
 
+    class DeliveryStatus(models.TextChoices):
+        QUEUED = 'QUEUED', 'Queued'
+        SENT = 'SENT', 'Sent'
+        DELIVERED = 'DELIVERED', 'Delivered'
+        READ = 'READ', 'Read'
+        FAILED = 'FAILED', 'Failed'
+
     complaint = models.ForeignKey(
         Complaint,
         on_delete=models.CASCADE,
@@ -302,11 +316,23 @@ class OutboundWhatsAppMessage(models.Model):
     )
     recipient = models.CharField(max_length=30)
     content = models.TextField(blank=True)
+    delivery_status = models.CharField(
+        max_length=20,
+        choices=DeliveryStatus.choices,
+        default=DeliveryStatus.SENT,
+        db_index=True
+    )
+    delivered_at = models.DateTimeField(null=True, blank=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+    failed_at = models.DateTimeField(null=True, blank=True)
+    error_code = models.CharField(max_length=50, blank=True, null=True)
+    error_message = models.TextField(blank=True, null=True)
+    fallback_sms_triggered = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ['-created_at']
 
     def __str__(self):
-        return f"WhatsApp {self.wamid} [{self.message_type}] -> {self.recipient}"
+        return f"WhatsApp {self.wamid} [{self.message_type}] -> {self.recipient} ({self.delivery_status})"
 

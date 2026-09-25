@@ -516,6 +516,38 @@ export default function DepartmentHeadDashboard({ user }) {
                     ))}
                   </div>
                 )}
+
+                {/* WhatsApp Dispatches & Delivery Status */}
+                {selectedComplaint.outbound_whatsapp_messages && selectedComplaint.outbound_whatsapp_messages.length > 0 && (
+                  <div className="mt-4 pt-3 border-t border-slate-200 space-y-2">
+                    <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider block">
+                      WhatsApp Notifications & Delivery Status:
+                    </span>
+                    {selectedComplaint.outbound_whatsapp_messages.map((m) => (
+                      <div key={m.id} className="p-2.5 bg-slate-50 rounded border border-slate-200 text-xs flex items-center justify-between">
+                        <div>
+                          <span className="font-semibold text-slate-800">{m.message_type}</span>
+                          <span className="text-slate-500 ml-2 font-mono text-[11px]">{m.recipient}</span>
+                        </div>
+                        <div className="flex items-center space-x-1.5">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                            m.delivery_status === 'READ' ? 'bg-emerald-100 text-emerald-800' :
+                            m.delivery_status === 'DELIVERED' ? 'bg-blue-100 text-blue-800' :
+                            m.delivery_status === 'FAILED' ? 'bg-red-100 text-red-800' :
+                            'bg-slate-200 text-slate-700'
+                          }`}>
+                            {m.delivery_status}
+                          </span>
+                          {m.fallback_sms_triggered && (
+                            <span className="px-1.5 py-0.5 bg-purple-100 text-purple-800 text-[10px] rounded font-bold uppercase">
+                              SMS Fallback
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Linked Duplicate Grievances & Split Action */}

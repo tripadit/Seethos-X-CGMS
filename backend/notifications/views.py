@@ -3,6 +3,7 @@ import hmac
 import hashlib
 import json
 import logging
+from datetime import timezone as dt_timezone
 from django.shortcuts import get_object_or_404
 from django.conf import settings
 from django.http import HttpResponse
@@ -14,11 +15,11 @@ from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from masterdata.models import Department
 from grievances.models import Complaint, DepartmentReplyLog, OutboundWhatsAppMessage
-from .models import NotificationLog, UnmatchedWhatsAppReply
+from .models import NotificationLog, UnmatchedWhatsAppReply, WhatsAppConversationWindow, WhatsAppHealthStatus
 from .serializers import NotificationLogSerializer
-from .tasks import send_notification_task, dispatch_department_reply_task
+from .tasks import send_notification_task, dispatch_department_reply_task, check_whatsapp_health_task
 from .services.whatsapp_service import get_meta_template_definitions
-from .services.sms_email_service import check_sparrow_sms_credit
+from .services.sms_email_service import check_sparrow_sms_credit, send_sparrow_sms, calculate_sms_parts
 from authentication.permissions import IsSuperAdminUser
 
 logger = logging.getLogger(__name__)
@@ -108,12 +109,135 @@ class WhatsAppWebhookView(views.APIView):
         entries = payload.get('entry', [])
         processed_count = 0
         unmatched_count = 0
+        processed_statuses_count = 0
 
         for entry in entries:
             for change in entry.get('changes', []):
                 value = change.get('value', {})
-                messages = value.get('messages', [])
 
+                # -------------------------------------------------------------
+                # 1. Process Meta Delivery Status Callbacks (sent, delivered, read, failed)
+                # -------------------------------------------------------------
+                statuses = value.get('statuses', [])
+                for st in statuses:
+                    wamid = st.get('id')
+                    raw_status = str(st.get('status', '')).lower()
+                    recipient_id = str(st.get('recipient_id', ''))
+                    timestamp_raw = st.get('timestamp')
+                    status_time = timezone.now()
+                    if timestamp_raw:
+                        try:
+                            status_time = timezone.datetime.fromtimestamp(int(timestamp_raw), tz=dt_timezone.utc)
+                        except (ValueError, TypeError, OverflowError):
+                            pass
+
+                    outbound = OutboundWhatsAppMessage.objects.filter(wamid=wamid).first()
+                    logs = NotificationLog.objects.filter(whatsapp_message_id=wamid)
+
+                    if raw_status == 'sent':
+                        if outbound:
+                            outbound.delivery_status = OutboundWhatsAppMessage.DeliveryStatus.SENT
+                            outbound.save(update_fields=['delivery_status'])
+                        logs.update(delivery_status='sent', delivery_status_updated_at=status_time)
+                        processed_statuses_count += 1
+
+                    elif raw_status == 'delivered':
+                        if outbound:
+                            outbound.delivery_status = OutboundWhatsAppMessage.DeliveryStatus.DELIVERED
+                            outbound.delivered_at = status_time
+                            outbound.save(update_fields=['delivery_status', 'delivered_at'])
+                        logs.update(delivery_status='delivered', delivery_status_updated_at=status_time)
+                        processed_statuses_count += 1
+
+                    elif raw_status == 'read':
+                        if outbound:
+                            outbound.delivery_status = OutboundWhatsAppMessage.DeliveryStatus.READ
+                            outbound.read_at = status_time
+                            outbound.save(update_fields=['delivery_status', 'read_at'])
+                        logs.update(delivery_status='read', delivery_status_updated_at=status_time)
+                        processed_statuses_count += 1
+
+                    elif raw_status == 'failed':
+                        errors = st.get('errors', [])
+                        err_code = str(errors[0].get('code', '')) if errors else ''
+                        err_title = errors[0].get('title', '') if errors else ''
+                        err_details = errors[0].get('message', errors[0].get('error_data', {}).get('details', 'Delivery failed')) if errors else 'Delivery failed'
+                        full_err_msg = f"{err_title}: {err_details}" if err_title else err_details
+
+                        logger.warning(
+                            f"[WhatsApp Webhook Status] Message {wamid} failed (Code: {err_code}, Error: {full_err_msg})"
+                        )
+
+                        if outbound:
+                            outbound.delivery_status = OutboundWhatsAppMessage.DeliveryStatus.FAILED
+                            outbound.failed_at = status_time
+                            outbound.error_code = err_code
+                            outbound.error_message = full_err_msg
+                            outbound.save(update_fields=['delivery_status', 'failed_at', 'error_code', 'error_message'])
+
+                        logs.update(
+                            delivery_status='failed',
+                            delivery_status_updated_at=status_time,
+                            meta_error_code=err_code,
+                            error_message=full_err_msg
+                        )
+                        processed_statuses_count += 1
+
+                        # Trigger Sparrow SMS fallback if not already triggered
+                        should_fallback = False
+                        target_recipient = recipient_id
+                        target_content = ''
+                        target_complaint = None
+                        target_message_type = 'FALLBACK_UPDATE'
+
+                        if outbound and not outbound.fallback_sms_triggered:
+                            should_fallback = True
+                            target_recipient = outbound.recipient or recipient_id
+                            target_content = outbound.content
+                            target_complaint = outbound.complaint
+                            target_message_type = outbound.message_type
+                            outbound.fallback_sms_triggered = True
+                            outbound.save(update_fields=['fallback_sms_triggered'])
+                        elif not outbound:
+                            first_log = logs.first()
+                            if first_log and not first_log.fallback_used:
+                                should_fallback = True
+                                target_recipient = first_log.recipient or recipient_id
+                                target_content = first_log.content
+                                target_complaint = first_log.complaint
+                                target_message_type = first_log.message_type
+
+                        if should_fallback and target_recipient:
+                            logger.info(
+                                f"[Delivery Failed Fallback] Triggering Sparrow SMS fallback for {target_recipient} (Meta code {err_code})."
+                            )
+                            sms_parts_cnt = calculate_sms_parts(target_content)
+                            sms_res = send_sparrow_sms(
+                                recipient=target_recipient,
+                                message_type=target_message_type,
+                                content=target_content,
+                                complaint=target_complaint
+                            )
+                            fallback_status = NotificationLog.Status.FALLBACK_SENT if sms_res.get('success') else NotificationLog.Status.FAILED
+                            NotificationLog.objects.create(
+                                complaint=target_complaint,
+                                recipient=target_recipient,
+                                channel_attempted=NotificationLog.Channel.WHATSAPP,
+                                message_type=target_message_type,
+                                content=target_content,
+                                status=fallback_status,
+                                delivery_status='failed',
+                                meta_error_code=err_code,
+                                fallback_used=True,
+                                fallback_channel='SMS',
+                                sms_parts=sms_parts_cnt,
+                                error_message=f"WhatsApp delivery failed (Meta error code {err_code}: {full_err_msg}). Dispatched via Sparrow SMS fallback."
+                            )
+
+                # -------------------------------------------------------------
+                # 2. Process Inbound Messages
+                # -------------------------------------------------------------
+                messages = value.get('messages', [])
                 for msg in messages:
                     msg_type = msg.get('type')
                     if msg_type != 'text':
@@ -126,6 +250,19 @@ class WhatsAppWebhookView(views.APIView):
                     # Match sender to a Department via head_phone
                     clean_digits = re.sub(r'\D', '', sender_raw)
                     last_10 = clean_digits[-10:] if len(clean_digits) >= 10 else clean_digits
+
+                    # Update 24-hour conversation window for this sender
+                    window = WhatsAppConversationWindow.objects.filter(
+                        Q(phone=clean_digits) | Q(phone__endswith=last_10)
+                    ).first()
+                    if window:
+                        window.last_inbound_at = timezone.now()
+                        window.save(update_fields=['last_inbound_at', 'updated_at'])
+                    else:
+                        WhatsAppConversationWindow.objects.create(
+                            phone=clean_digits,
+                            last_inbound_at=timezone.now()
+                        )
 
                     dept = Department.objects.filter(
                         Q(head_phone=sender_raw) |
@@ -149,13 +286,12 @@ class WhatsAppWebhookView(views.APIView):
                     match_method = None
 
                     # -------------------------------------------------------------
-                    # Priority 1: Exact Match via Meta Native Swipe-to-Reply Context ID
+                    # Priority 1: Exact Match via Native Swipe-to-Reply Context ID
                     # -------------------------------------------------------------
                     context_obj = msg.get('context') or {}
                     context_id = str(context_obj.get('id', '')).strip()
 
                     if context_id:
-                        # 1a. Match against OutboundWhatsAppMessage registry
                         outbound_match = OutboundWhatsAppMessage.objects.filter(
                             wamid=context_id,
                             complaint__department=dept
@@ -164,7 +300,6 @@ class WhatsAppWebhookView(views.APIView):
                             complaint = outbound_match.complaint
                             match_method = 'CONTEXT_ID'
                         
-                        # 1b. Fallback to complaint direct wamid or historical notification logs
                         if not complaint:
                             complaint = Complaint.objects.filter(
                                 department_notification_wamid=context_id,
@@ -204,7 +339,6 @@ class WhatsAppWebhookView(views.APIView):
                                     f"in text (Department: {dept.name})."
                                 )
                             else:
-                                # Token belongs to another department or doesn't exist -> REJECT & treat as unmatched
                                 logger.warning(
                                     f"[WhatsApp Webhook] Token '{found_token}' belongs to another department "
                                     f"or is invalid for sender {dept.name}. Treating as unmatched."
@@ -246,7 +380,6 @@ class WhatsAppWebhookView(views.APIView):
                                 f"Attached reply to {complaint.token}."
                             )
                         else:
-                            # 0 or more than 1 open complaints: DO NOT guess or attach
                             logger.warning(
                                 f"[WhatsApp Webhook] Ambiguous reply: {dept.name} has {count_open} open complaints. "
                                 f"Storing as unmatched and prompting department head for clarification."
@@ -298,6 +431,7 @@ class WhatsAppWebhookView(views.APIView):
         return Response({
             'status': 'received',
             'processed_replies': processed_count,
+            'processed_statuses': processed_statuses_count,
             'unmatched_senders': unmatched_count
         }, status=status.HTTP_200_OK)
 
@@ -407,5 +541,61 @@ class UnmatchedReplyAssignView(views.APIView):
             'complaint_token': complaint.token,
             'reply_id': reply.id
         }, status=status.HTTP_200_OK)
+
+
+class WhatsAppHealthView(views.APIView):
+    """
+    Super Admin endpoint to inspect WhatsApp Business API health,
+    phone quality rating, messaging limit tier, and alerts.
+    """
+    permission_classes = [IsSuperAdminUser]
+
+    @extend_schema(
+        tags=['Notifications'],
+        description="Inspect WhatsApp Business API health status, quality rating, and active alerts.",
+        responses={200: OpenApiResponse(description="WhatsApp Health Status")}
+    )
+    def get(self, request):
+        health = WhatsAppHealthStatus.objects.order_by('-last_checked_at').first()
+        if not health:
+            check_whatsapp_health_task()
+            health = WhatsAppHealthStatus.objects.order_by('-last_checked_at').first()
+
+        return Response({
+            'is_token_valid': health.is_token_valid if health else True,
+            'phone_number_status': health.phone_number_status if health else 'CONNECTED',
+            'quality_rating': health.quality_rating if health else 'GREEN',
+            'messaging_limit_tier': health.messaging_limit_tier if health else 'TIER_1K',
+            'template_issues': health.template_issues if health else [],
+            'alerts': health.alerts if health else [],
+            'last_checked_at': health.last_checked_at if health else None,
+            'operator_name': getattr(settings, 'WHATSAPP_OPERATOR_NAME', 'CGMS by Seethos Inc.'),
+            'service_description_en': getattr(settings, 'SERVICE_DESCRIPTION_EN', 'Budhanilkantha Municipality grievance system'),
+            'service_description_ne': getattr(settings, 'SERVICE_DESCRIPTION_NE', 'बूढानीलकण्ठ नगरपालिका गुनासो व्यवस्थापन प्रणाली'),
+            'mock': getattr(settings, 'WHATSAPP_USE_MOCK', True),
+        }, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        tags=['Notifications'],
+        description="Trigger on-demand WhatsApp Business API health check sweep.",
+        responses={200: OpenApiResponse(description="WhatsApp health check refreshed.")}
+    )
+    def post(self, request):
+        result = check_whatsapp_health_task()
+        health = WhatsAppHealthStatus.objects.order_by('-last_checked_at').first()
+        return Response({
+            'message': 'WhatsApp health check refreshed.',
+            'health': {
+                'is_token_valid': health.is_token_valid if health else True,
+                'phone_number_status': health.phone_number_status if health else 'CONNECTED',
+                'quality_rating': health.quality_rating if health else 'GREEN',
+                'messaging_limit_tier': health.messaging_limit_tier if health else 'TIER_1K',
+                'template_issues': health.template_issues if health else [],
+                'alerts': health.alerts if health else [],
+                'last_checked_at': health.last_checked_at if health else None,
+            },
+            'result': result
+        }, status=status.HTTP_200_OK)
+
 
 

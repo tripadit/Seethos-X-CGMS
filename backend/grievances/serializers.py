@@ -8,10 +8,20 @@ from .models import (
     ComplaintLink,
     ReassignmentLog,
     EscalationLog,
-    DepartmentReplyLog
+    DepartmentReplyLog,
+    OutboundWhatsAppMessage
 )
 from masterdata.models import Category, Department, Ward
 from masterdata.serializers import CategorySerializer, DepartmentSerializer, WardSerializer
+
+class OutboundWhatsAppMessageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = OutboundWhatsAppMessage
+        fields = [
+            'id', 'wamid', 'message_type', 'recipient', 'content',
+            'delivery_status', 'delivered_at', 'read_at', 'failed_at',
+            'error_code', 'error_message', 'fallback_sms_triggered', 'created_at'
+        ]
 
 class DepartmentReplyLogSerializer(serializers.ModelSerializer):
     author_name = serializers.CharField(source='author.get_full_name', read_only=True)
@@ -55,6 +65,7 @@ class ComplaintCreateSerializer(serializers.Serializer):
     latitude = serializers.FloatField(required=False, allow_null=True)
     longitude = serializers.FloatField(required=False, allow_null=True)
     manual_ward_id = serializers.IntegerField(required=False, allow_null=True)
+    language = serializers.CharField(max_length=10, required=False, default='en')
     image = serializers.ImageField(required=False, allow_null=True)
     voice_note = serializers.FileField(required=False, allow_null=True)
 
@@ -97,11 +108,13 @@ class ComplaintDetailSerializer(serializers.ModelSerializer):
     citizen_name = serializers.CharField(source='citizen.full_name', read_only=True)
     citizen_phone = serializers.CharField(source='citizen.phone', read_only=True)
     replies = DepartmentReplyLogSerializer(many=True, read_only=True)
+    outbound_whatsapp_messages = OutboundWhatsAppMessageSerializer(many=True, read_only=True)
     reassignment_history = ReassignmentLogSerializer(many=True, read_only=True)
     escalations = EscalationLogSerializer(many=True, read_only=True)
     latitude = serializers.SerializerMethodField()
     longitude = serializers.SerializerMethodField()
     can_reopen = serializers.SerializerMethodField()
+
     reopen_window_days_remaining = serializers.SerializerMethodField()
     linked_duplicates = serializers.SerializerMethodField()
     primary_complaint = serializers.SerializerMethodField()

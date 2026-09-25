@@ -147,16 +147,40 @@ class CitizenVerifyOTPView(views.APIView):
             user.first_name = full_name
             user.save(update_fields=['first_name'])
 
-        citizen, _ = Citizen.objects.get_or_create(
+        whatsapp_consent = serializer.validated_data.get('whatsapp_consent', True)
+        preferred_language = serializer.validated_data.get('preferred_language', 'en')
+        from django.utils import timezone
+        now = timezone.now()
+
+        citizen, created = Citizen.objects.get_or_create(
             user=user,
             defaults={
                 'phone': phone,
                 'full_name': full_name or user.get_full_name() or f"Citizen {phone[-4:]}",
+                'whatsapp_consent': whatsapp_consent,
+                'whatsapp_consent_at': now if whatsapp_consent else None,
+                'preferred_language': preferred_language,
             }
         )
-        if full_name and citizen.full_name != full_name:
-            citizen.full_name = full_name
-            citizen.save(update_fields=['full_name'])
+        updated_fields = []
+        if not created:
+            if full_name and citizen.full_name != full_name:
+                citizen.full_name = full_name
+                updated_fields.append('full_name')
+            if 'whatsapp_consent' in serializer.validated_data:
+                citizen.whatsapp_consent = whatsapp_consent
+                if whatsapp_consent and not citizen.whatsapp_consent_at:
+                    citizen.whatsapp_consent_at = now
+                    updated_fields.append('whatsapp_consent_at')
+                elif not whatsapp_consent:
+                    citizen.whatsapp_consent_at = None
+                    updated_fields.append('whatsapp_consent_at')
+                updated_fields.append('whatsapp_consent')
+            if 'preferred_language' in serializer.validated_data and citizen.preferred_language != preferred_language:
+                citizen.preferred_language = preferred_language
+                updated_fields.append('preferred_language')
+            if updated_fields:
+                citizen.save(update_fields=updated_fields)
 
         # Issue JWT tokens
         refresh = RefreshToken.for_user(user)

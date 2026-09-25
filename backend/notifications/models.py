@@ -39,6 +39,14 @@ class NotificationLog(models.Model):
         db_index=True,
         help_text="Meta WhatsApp Cloud API message ID (wamid) upon successful dispatch."
     )
+    delivery_status = models.CharField(
+        max_length=30,
+        blank=True,
+        null=True,
+        help_text="Meta WhatsApp delivery receipt: sent, delivered, read, failed"
+    )
+    delivery_status_updated_at = models.DateTimeField(null=True, blank=True)
+    meta_error_code = models.CharField(max_length=50, blank=True, null=True)
     error_message = models.TextField(blank=True)
     sms_parts = models.PositiveIntegerField(default=1, help_text="Number of telecom SMS billable segments.")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -94,4 +102,46 @@ class UnmatchedWhatsAppReply(models.Model):
 
     def __str__(self):
         return f"Unmatched reply from {self.sender_phone} ({self.status}): {self.raw_text[:30]}"
+
+
+class WhatsAppConversationWindow(models.Model):
+    """
+    Tracks the Meta 24-hour Customer Care window per phone number.
+    Free-form (non-template) messages are only permissible within 24 hours of the
+    user's last inbound message to us.
+    """
+    phone = models.CharField(max_length=30, unique=True, db_index=True)
+    last_inbound_at = models.DateTimeField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def is_window_active(self) -> bool:
+        from datetime import timedelta
+        from django.utils import timezone
+        if not self.last_inbound_at:
+            return False
+        return timezone.now() - self.last_inbound_at <= timedelta(hours=24)
+
+    def __str__(self):
+        status = "Active" if self.is_window_active() else "Expired"
+        return f"WhatsApp Window [{self.phone}] -> {status} (Last: {self.last_inbound_at})"
+
+
+class WhatsAppHealthStatus(models.Model):
+    """
+    Stores system health check results for the WhatsApp Business Cloud API.
+    Checked daily via Celery task and displayed on the Super Admin Dashboard.
+    """
+    is_token_valid = models.BooleanField(default=True)
+    phone_number_status = models.CharField(max_length=50, blank=True, default='CONNECTED')
+    quality_rating = models.CharField(max_length=50, blank=True, default='GREEN')
+    messaging_limit_tier = models.CharField(max_length=50, blank=True, default='TIER_1K')
+    template_issues = models.JSONField(default=list, blank=True)
+    alerts = models.JSONField(default=list, blank=True)
+    last_checked_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name_plural = 'WhatsApp Health Statuses'
+
+    def __str__(self):
+        return f"WhatsApp Health [{self.last_checked_at}] TokenValid={self.is_token_valid} Quality={self.quality_rating}"
 

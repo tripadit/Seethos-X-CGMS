@@ -20,7 +20,10 @@ class UserSerializer(serializers.ModelSerializer):
 class CitizenSerializer(serializers.ModelSerializer):
     class Meta:
         model = Citizen
-        fields = ['id', 'phone', 'full_name', 'created_at', 'is_active']
+        fields = [
+            'id', 'phone', 'full_name', 'whatsapp_consent', 'whatsapp_consent_at',
+            'preferred_language', 'created_at', 'is_active'
+        ]
 
 
 class OTPRequestSerializer(serializers.Serializer):
@@ -37,6 +40,9 @@ class OTPVerifySerializer(serializers.Serializer):
     phone = serializers.CharField(max_length=20, required=True)
     code = serializers.CharField(max_length=6, required=True)
     full_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    whatsapp_consent = serializers.BooleanField(required=False, default=True)
+    preferred_language = serializers.CharField(max_length=10, required=False, default='en')
+
 
 
 class StaffLoginSerializer(serializers.Serializer):

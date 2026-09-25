@@ -4,11 +4,12 @@ import { useI18n } from '../i18n';
 import { X, Phone, KeyRound, AlertCircle, CheckCircle } from 'lucide-react';
 
 export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [step, setStep] = useState('phone'); // 'phone' | 'otp'
   const [phone, setPhone] = useState('');
   const [fullName, setFullName] = useState('');
   const [otpCode, setOtpCode] = useState('');
+  const [consent, setConsent] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [debugOtp, setDebugOtp] = useState('');
@@ -18,6 +19,10 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   const handleRequestOtp = async (e) => {
     e.preventDefault();
     setError('');
+    if (!consent) {
+      setError(t('consent_required_error'));
+      return;
+    }
     if (!phone || phone.length < 8) {
       setError('Please enter a valid mobile number.');
       return;
@@ -40,6 +45,10 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
     setError('');
+    if (!consent) {
+      setError(t('consent_required_error'));
+      return;
+    }
     if (!otpCode || otpCode.length !== 6) {
       setError('Please enter the 6-digit verification code.');
       return;
@@ -51,6 +60,8 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
         phone,
         code: otpCode,
         full_name: fullName,
+        whatsapp_consent: consent,
+        preferred_language: lang,
       });
 
       // Save tokens
@@ -83,9 +94,15 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
 
         {/* Modal Content */}
         <div className="p-6">
-          <p className="text-sm text-slate-600 mb-5 leading-relaxed">
+          <p className="text-sm text-slate-600 mb-3 leading-relaxed">
             {t('auth_desc')}
           </p>
+
+          {/* Operator Notice */}
+          <div className="mb-4 p-2.5 bg-emerald-50/80 border border-emerald-200 rounded flex items-center space-x-2 text-xs text-emerald-900 font-medium">
+            <span className="shrink-0 w-2 h-2 rounded-full bg-emerald-600"></span>
+            <span>{t('operator_notice')}</span>
+          </div>
 
           {error && (
             <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded flex items-start space-x-2">
@@ -124,6 +141,21 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
                   placeholder={t('full_name_placeholder')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded focus:ring-1 focus:ring-[#14273E] focus:border-[#14273E] outline-hidden bg-slate-50/50"
                 />
+              </div>
+
+              <div className="pt-1">
+                <label className="flex items-start space-x-2.5 cursor-pointer text-xs text-slate-700 select-none">
+                  <input
+                    type="checkbox"
+                    checked={consent}
+                    onChange={(e) => setConsent(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 text-[#14273E] rounded border-slate-300 focus:ring-[#14273E]"
+                    required
+                  />
+                  <span className="leading-snug">
+                    {t('consent_checkbox')} <span className="text-red-600 font-bold">*</span>
+                  </span>
+                </label>
               </div>
 
               <button

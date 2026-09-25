@@ -23,4 +23,8 @@ app.conf.beat_schedule = {
         'task': 'masterdata.tasks.daily_backup_task',
         'schedule': crontab(hour=2, minute=0),  # runs daily at 2:00 AM
     },
+    'daily-whatsapp-health-and-quality-check': {
+        'task': 'notifications.tasks.check_whatsapp_health_task',
+        'schedule': crontab(hour=6, minute=0),  # runs daily at 6:00 AM
+    },
 }

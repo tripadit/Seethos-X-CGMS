@@ -26,6 +26,8 @@ export default function SuperAdminDashboard({ activeSubTab }) {
   const [wards, setWards] = useState([]);
   const [notificationLogs, setNotificationLogs] = useState([]);
   const [smsCreditInfo, setSmsCreditInfo] = useState(null);
+  const [whatsappHealth, setWhatsappHealth] = useState(null);
+  const [refreshingHealth, setRefreshingHealth] = useState(false);
   const [loading, setLoading] = useState(false);
   const [wardsArePlaceholder, setWardsArePlaceholder] = useState(false);
 
@@ -38,7 +40,30 @@ export default function SuperAdminDashboard({ activeSubTab }) {
   const [assignComplaintId, setAssignComplaintId] = useState('');
   const [assigning, setAssigning] = useState(false);
 
+  const fetchWhatsAppHealth = async () => {
+    try {
+      const res = await apiClient.get('/notifications/whatsapp/health/');
+      setWhatsappHealth(res.data);
+    } catch (err) {
+      console.error('Failed to load WhatsApp health:', err);
+    }
+  };
+
+  const handleRefreshHealth = async () => {
+    setRefreshingHealth(true);
+    try {
+      const res = await apiClient.post('/notifications/whatsapp/health/');
+      setWhatsappHealth(res.data.health || res.data);
+      alert('WhatsApp Business API health status refreshed.');
+    } catch (err) {
+      alert('Failed to refresh WhatsApp health: ' + (err.response?.data?.error || err.message));
+    } finally {
+      setRefreshingHealth(false);
+    }
+  };
+
   useEffect(() => {
+    fetchWhatsAppHealth();
     apiClient.get('/config-status/')
       .then(res => {
         if (res.data && res.data.wards_are_placeholder) {
@@ -47,6 +72,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
       })
       .catch(() => {});
   }, []);
+
 
 
   // Filters for Complaints
@@ -302,6 +328,40 @@ export default function SuperAdminDashboard({ activeSubTab }) {
           </div>
         </div>
       )}
+
+      {/* WhatsApp Health Alerts Banner */}
+      {whatsappHealth && (!whatsappHealth.is_token_valid || (whatsappHealth.alerts && whatsappHealth.alerts.length > 0)) && (
+        <div className="mb-6 p-4 bg-red-50 border border-red-300 rounded-lg flex items-start space-x-3 text-red-900 shadow-xs">
+          <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+          <div className="flex-1">
+            <div className="font-bold text-sm text-red-950 flex items-center justify-between">
+              <span>WhatsApp Business Cloud API Alert</span>
+              <span className="text-[10px] uppercase font-mono px-2 py-0.5 bg-red-200 text-red-900 rounded font-bold">
+                Quality: {whatsappHealth.quality_rating || 'UNKNOWN'}
+              </span>
+            </div>
+            <div className="mt-1 text-xs space-y-1 text-red-800">
+              {!whatsappHealth.is_token_valid && (
+                <p>• Meta Access Token is invalid or expired (HTTP 401 / Code 190). Messages are currently falling back to SMS.</p>
+              )}
+              {whatsappHealth.alerts && whatsappHealth.alerts.map((alt, idx) => (
+                <p key={idx}>• {alt.message || alt}</p>
+              ))}
+            </div>
+            <div className="mt-2 text-[11px] text-red-700">
+              Operator: <span className="font-semibold">{whatsappHealth.operator_name}</span> ({whatsappHealth.service_description_en})
+            </div>
+          </div>
+          <button
+            onClick={handleRefreshHealth}
+            disabled={refreshingHealth}
+            className="px-2.5 py-1 bg-white border border-red-300 text-red-800 text-xs font-semibold rounded hover:bg-red-50 shrink-0"
+          >
+            {refreshingHealth ? 'Checking...' : 'Check Status'}
+          </button>
+        </div>
+      )}
+
 
       {/* Tab 1: All Grievances */}
       {activeSubTab === 'complaints' && (
@@ -650,7 +710,25 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                 Audits all notification events, proving WhatsApp simulation and automatic SMS/Email failover.
               </p>
             </div>
-            <div className="flex items-center space-x-3">
+            <div className="flex items-center space-x-3 flex-wrap gap-y-2">
+              {whatsappHealth && (
+                <div className="flex items-center space-x-2 px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded text-xs font-semibold text-emerald-900 shadow-xs">
+                  <span>WhatsApp API:</span>
+                  <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                    whatsappHealth.is_token_valid ? 'bg-emerald-200 text-emerald-900' : 'bg-red-200 text-red-900'
+                  }`}>
+                    {whatsappHealth.is_token_valid ? 'Token OK' : 'Token Expired'}
+                  </span>
+                  <span className="text-[11px] font-mono text-emerald-800">
+                    Quality: {whatsappHealth.quality_rating}
+                  </span>
+                  {whatsappHealth.mock && (
+                    <span className="px-1.5 py-0.5 bg-emerald-200 text-emerald-800 text-[10px] rounded uppercase font-mono font-bold">
+                      Mock
+                    </span>
+                  )}
+                </div>
+              )}
               {smsCreditInfo && (
                 <div className="flex items-center space-x-2 px-3 py-1.5 bg-amber-50 border border-amber-200 rounded text-xs font-semibold text-amber-900 shadow-xs">
                   <span>Sparrow SMS Credits:</span>
@@ -664,6 +742,14 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                   )}
                 </div>
               )}
+              <button
+                onClick={handleRefreshHealth}
+                disabled={refreshingHealth}
+                className="flex items-center space-x-1.5 px-3 py-1.5 bg-white border border-emerald-300 rounded text-xs font-semibold text-emerald-800 hover:bg-emerald-50 transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{refreshingHealth ? 'Checking...' : 'Check WhatsApp'}</span>
+              </button>
               <button
                 onClick={fetchNotificationLogs}
                 className="flex items-center space-x-1.5 px-3 py-1.5 bg-white border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
@@ -681,6 +767,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                   <th className="py-3 px-4">Recipient</th>
                   <th className="py-3 px-4">Channel Attempted</th>
                   <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4">Delivery Status</th>
                   <th className="py-3 px-4">Fallback Used</th>
                   <th className="py-3 px-4">SMS Parts</th>
                   <th className="py-3 px-4">Message Summary</th>
@@ -700,6 +787,21 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                       }`}>
                         {log.status}
                       </span>
+                    </td>
+                    <td className="py-3 px-4">
+                      {log.delivery_status ? (
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase inline-flex items-center gap-1 ${
+                          log.delivery_status === 'delivered' ? 'bg-blue-100 text-blue-800' :
+                          log.delivery_status === 'read' ? 'bg-emerald-100 text-emerald-800' :
+                          log.delivery_status === 'failed' ? 'bg-red-100 text-red-800' :
+                          'bg-slate-100 text-slate-800'
+                        }`}>
+                          <span>{log.delivery_status}</span>
+                          {log.meta_error_code && <span className="font-mono text-[9px]">({log.meta_error_code})</span>}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400 font-mono text-[10px]">—</span>
+                      )}
                     </td>
                     <td className="py-3 px-4">
                       {log.fallback_used ? (

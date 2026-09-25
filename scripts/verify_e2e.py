@@ -482,12 +482,12 @@ def verify_all():
     assert templates_res.status_code == 200
     template_list = templates_res.json()["templates"]
     print(f"Total Meta template schemas configured: {len(template_list)}")
-    assert len(template_list) == 4
-    # Confirm swipe-to-reply wording present in department notification template
-    dept_tpl = next(t for t in template_list if t["name"] == "cgms_dept_notification")
-    footer_text = next(c["text"] for c in dept_tpl["components"] if c["type"] == "FOOTER")
-    assert "Reply directly to this message to respond." in footer_text
-    print("SUCCESS: Meta template definitions verified with swipe-to-reply prompt.")
+    assert len(template_list) >= 4
+    # Confirm swipe-to-reply wording present in department notification template body (Meta compliance)
+    dept_tpl = next(t for t in template_list if t["name"] == "cgms_dept_notification" and t.get("language", "en") == "en")
+    body_text = next(c["text"] for c in dept_tpl["components"] if c["type"] == "BODY")
+    assert "Reply directly to this message" in body_text
+    print("SUCCESS: Meta template definitions verified with swipe-to-reply prompt in message body.")
 
     # ------------------------------------------------------------------
     # Step 14: Sparrow SMS Gateway Integration & Super Admin Credits Check

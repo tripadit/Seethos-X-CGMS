@@ -38,6 +38,21 @@ class Citizen(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='citizen_profile')
     phone = models.CharField(max_length=20, unique=True, db_index=True)
     full_name = models.CharField(max_length=150)
+    whatsapp_consent = models.BooleanField(
+        default=True,
+        help_text="Citizen agreed to receive updates on WhatsApp & SMS."
+    )
+    whatsapp_consent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Timestamp when citizen agreed to receive WhatsApp & SMS updates."
+    )
+    preferred_language = models.CharField(
+        max_length=10,
+        default='en',
+        choices=[('en', 'English'), ('ne', 'Nepali')],
+        help_text="Preferred language for WhatsApp template messages."
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     is_active = models.BooleanField(default=True)
 

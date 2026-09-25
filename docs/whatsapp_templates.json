@@ -1,0 +1,246 @@
+[
+  {
+    "name": "cgms_citizen_confirmation",
+    "category": "UTILITY",
+    "language": "en",
+    "components": [
+      {
+        "type": "HEADER",
+        "format": "TEXT",
+        "text": "CGMS Grievance Registered"
+      },
+      {
+        "type": "BODY",
+        "text": "Hello {{1}}, your grievance regarding {{2}} has been successfully registered in the Budhanilkantha Municipality grievance system operated by Seethos Inc.\n\nTracking Token: {{3}}\nExpected SLA Resolution: {{4}} hours\nTrack online: {{5}}\n\nThank you for active civic participation.",
+        "example": {
+          "body_text": [
+            [
+              "Ram Bahadur Shrestha",
+              "Road & Pothole",
+              "CGMS-2026-A1B2C3",
+              "48",
+              "http://localhost:5173/track/CGMS-2026-A1B2C3"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "FOOTER",
+        "text": "CGMS by Seethos Inc."
+      }
+    ]
+  },
+  {
+    "name": "cgms_citizen_confirmation",
+    "category": "UTILITY",
+    "language": "ne",
+    "components": [
+      {
+        "type": "HEADER",
+        "format": "TEXT",
+        "text": "गुनासो दर्ता भयो"
+      },
+      {
+        "type": "BODY",
+        "text": "नमस्ते {{1}}, Seethos Inc. द्वारा सञ्चालित बूढानीलकण्ठ नगरपालिका गुनासो व्यवस्थापन प्रणालीमा तपाईंको '{{2}}' सम्बन्धी गुनासो दर्ता भएको छ।\n\nट्र्याकिङ टोकन: {{3}}\nसमाधान समय: {{4}} घण्टा\nअनलाइन हेर्नुहोस्: {{5}}\n\nसचेत नागरिक सहभागिताको लागि धन्यवाद।",
+        "example": {
+          "body_text": [
+            [
+              "राम बहादुर श्रेष्ठ",
+              "सडक तथा खाल्टाखुल्टी",
+              "CGMS-2026-A1B2C3",
+              "४८",
+              "http://localhost:5173/track/CGMS-2026-A1B2C3"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "FOOTER",
+        "text": "CGMS by Seethos Inc."
+      }
+    ]
+  },
+  {
+    "name": "cgms_dept_notification",
+    "category": "UTILITY",
+    "language": "en",
+    "components": [
+      {
+        "type": "HEADER",
+        "format": "TEXT",
+        "text": "New Grievance Assignment"
+      },
+      {
+        "type": "BODY",
+        "text": "Official Notification for {{1}}:\nA new grievance {{2}} has been assigned to your department through the Budhanilkantha Municipality grievance system operated by Seethos Inc.\n\nWard: {{3}}\nIssue Summary: {{4}}\nResponse Deadline: {{5}} hours.\n\nReply directly to this message to respond or update progress.",
+        "example": {
+          "body_text": [
+            [
+              "Dept of Infrastructure & Roads",
+              "CGMS-2026-A1B2C3",
+              "Ward 1 (Chapadali)",
+              "Deep asphalt depression near school gate",
+              "24"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "FOOTER",
+        "text": "CGMS by Seethos Inc."
+      }
+    ]
+  },
+  {
+    "name": "cgms_dept_notification",
+    "category": "UTILITY",
+    "language": "ne",
+    "components": [
+      {
+        "type": "HEADER",
+        "format": "TEXT",
+        "text": "नयाँ गुनासो जिम्मेवारी"
+      },
+      {
+        "type": "BODY",
+        "text": "विभागीय जानकारी {{1}}:\nSeethos Inc. द्वारा सञ्चालित बूढानीलकण्ठ नगरपालिका गुनासो प्रणालीमार्फत नयाँ गुनासो {{2}} तपाईंको विभागमा खटाइएको छ।\n\nवडा: {{3}}\nविवरण: {{4}}\nप्रतिक्रिया म्याद: {{5}} घण्टा।\n\nप्रतिक्रिया दिन वा प्रगति पठाउन यसै सन्देशमा सिधै जवाफ (reply) फर्काउनुहोस्।",
+        "example": {
+          "body_text": [
+            [
+              "पूर्वाधार तथा सडक शाखा",
+              "CGMS-2026-A1B2C3",
+              "वडा १ (चापडाँडा)",
+              "सडकमा ठूलो खाल्डो परेको",
+              "२४"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "FOOTER",
+        "text": "CGMS by Seethos Inc."
+      }
+    ]
+  },
+  {
+    "name": "cgms_dept_reply_reminder",
+    "category": "UTILITY",
+    "language": "en",
+    "components": [
+      {
+        "type": "HEADER",
+        "format": "TEXT",
+        "text": "SLA Response Reminder"
+      },
+      {
+        "type": "BODY",
+        "text": "Urgent Reminder for {{1}}:\nGrievance {{2}} in the Budhanilkantha Municipality grievance system operated by Seethos Inc. requires your official reply.\nRemaining SLA Time: {{3}} hours.\nUnanswered grievances will automatically escalate to the Super Admin.\n\nReply directly to this message to respond.",
+        "example": {
+          "body_text": [
+            [
+              "Dept of Water Supply & Sewerage",
+              "CGMS-2026-A1B2C3",
+              "6"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "FOOTER",
+        "text": "CGMS by Seethos Inc."
+      }
+    ]
+  },
+  {
+    "name": "cgms_dept_reply_reminder",
+    "category": "UTILITY",
+    "language": "ne",
+    "components": [
+      {
+        "type": "HEADER",
+        "format": "TEXT",
+        "text": "प्रतिक्रिया म्याद ताकेता"
+      },
+      {
+        "type": "BODY",
+        "text": "जरुरी ताकेता {{1}}:\nSeethos Inc. द्वारा सञ्चालित बूढानीलकण्ठ नगरपालिका गुनासो प्रणालीमा दर्ता भएको गुनासो {{2}} को जवाफ बाँकी छ।\nबाँकी म्याद: {{3}} घण्टा।\nम्याद नाघेमा सुपर एडमिनमा जानेछ।\n\nप्रतिक्रिया दिन यसै सन्देशमा सिधै जवाफ (reply) फर्काउनुहोस्।",
+        "example": {
+          "body_text": [
+            [
+              "खानेपानी तथा ढल शाखा",
+              "CGMS-2026-A1B2C3",
+              "६"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "FOOTER",
+        "text": "CGMS by Seethos Inc."
+      }
+    ]
+  },
+  {
+    "name": "cgms_citizen_status_update",
+    "category": "UTILITY",
+    "language": "en",
+    "components": [
+      {
+        "type": "HEADER",
+        "format": "TEXT",
+        "text": "CGMS Status Update"
+      },
+      {
+        "type": "BODY",
+        "text": "Hello {{1}}, an official update has been recorded for your grievance {{2}} in the Budhanilkantha Municipality grievance system operated by Seethos Inc.\n\nNew Status: {{3}}\nDepartment Remarks: {{4}}\n\nReview full history online: {{5}}\n\nThank you for tracking your municipal service.",
+        "example": {
+          "body_text": [
+            [
+              "Sita Devi Sharma",
+              "CGMS-2026-A1B2C3",
+              "IN_PROGRESS",
+              "Field repair technicians have been dispatched to the site.",
+              "http://localhost:5173/track/CGMS-2026-A1B2C3"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "FOOTER",
+        "text": "CGMS by Seethos Inc."
+      }
+    ]
+  },
+  {
+    "name": "cgms_citizen_status_update",
+    "category": "UTILITY",
+    "language": "ne",
+    "components": [
+      {
+        "type": "HEADER",
+        "format": "TEXT",
+        "text": "गुनासोको पछिल्लो अवस्था"
+      },
+      {
+        "type": "BODY",
+        "text": "नमस्ते {{1}}, Seethos Inc. द्वारा सञ्चालित बूढानीलकण्ठ नगरपालिका गुनासो प्रणालीमा तपाईंको गुनासो {{2}} को पछिल्लो अवस्था अद्यावधिक गरिएको छ।\n\nनयाँ अवस्था: {{3}}\nविभागीय जानकारी: {{4}}\n\nपूरा विवरण हेर्नुहोस्: {{5}}\n\nहामीलाई सहकार्य गर्नुभएकोमा धन्यवाद।",
+        "example": {
+          "body_text": [
+            [
+              "सीता देवी शर्मा",
+              "CGMS-2026-A1B2C3",
+              "कार्य प्रगतिमा",
+              "मर्मत टोली घटनास्थलमा खटाइएको छ।",
+              "http://localhost:5173/track/CGMS-2026-A1B2C3"
+            ]
+          ]
+        }
+      },
+      {
+        "type": "FOOTER",
+        "text": "CGMS by Seethos Inc."
+      }
+    ]
+  }
+]

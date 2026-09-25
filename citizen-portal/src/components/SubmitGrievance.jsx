@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 
 export default function SubmitGrievance({ onNavigateToTrack, citizen, onOpenAuth }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
 
   const [categories, setCategories] = useState([]);
   const [wards, setWards] = useState([]);
@@ -92,6 +92,7 @@ export default function SubmitGrievance({ onNavigateToTrack, citizen, onOpenAuth
     formData.append('category_id', categoryId);
     formData.append('title', title.trim());
     formData.append('description', description.trim());
+    formData.append('language', lang);
 
     if (latitude && longitude) {
       formData.append('latitude', latitude);

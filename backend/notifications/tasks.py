@@ -1,6 +1,8 @@
+import re
 import logging
 from celery import shared_task
 from django.utils import timezone
+from django.db.models import Q
 from .models import NotificationLog
 from .services.whatsapp_service import send_whatsapp_message
 from .services.sms_email_service import send_sparrow_sms, send_sms_fallback, calculate_sms_parts
@@ -21,7 +23,7 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
     complaint = None
     if complaint_id:
         try:
-            complaint = Complaint.objects.get(id=complaint_id)
+            complaint = Complaint.objects.select_related('citizen').get(id=complaint_id)
         except Complaint.DoesNotExist:
             complaint = None
 
@@ -75,12 +77,111 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
                 'sms_parts': sms_parts_count
             }
 
-    # Step 2: Attempt WhatsApp for standard grievance lifecycle notifications
+    # Step 1b: Consent Enforcement
+    # If recipient is a citizen who did not consent to WhatsApp, route to SMS only
+    if complaint and complaint.citizen:
+        if not getattr(complaint.citizen, 'whatsapp_consent', True):
+            logger.info(f"[Consent Enforcement] Citizen {recipient} did not consent to WhatsApp. Routing via SMS only.")
+            sms_parts_count = calculate_sms_parts(content)
+            sms_result = send_sparrow_sms(
+                recipient=recipient,
+                message_type=message_type,
+                content=content,
+                complaint=complaint
+            )
+            log_status = NotificationLog.Status.SENT if sms_result.get('success') else NotificationLog.Status.FAILED
+            log = NotificationLog.objects.create(
+                complaint=complaint,
+                recipient=recipient,
+                channel_attempted=NotificationLog.Channel.SMS,
+                message_type=message_type,
+                content=content,
+                status=log_status,
+                fallback_used=False,
+                sms_parts=sms_parts_count,
+                error_message="Citizen opted out / did not consent to WhatsApp. Dispatched via SMS only."
+            )
+            return {
+                'status': log_status,
+                'channel': 'SMS',
+                'log_id': log.id,
+                'sms_parts': sms_parts_count,
+                'whatsapp_consent': False,
+                'no_whatsapp_consent': True
+            }
+
+    # Step 1c: 24-Hour Rule for Free-form / Session Messages
+    is_freeform = message_type in ['CLARIFICATION_REQUEST', 'CONFIRMATION', 'FREEFORM']
+    if is_freeform:
+        from notifications.models import WhatsAppConversationWindow
+        from .services.whatsapp_service import send_whatsapp_freeform_message
+        clean_digits = re.sub(r'\D', '', recipient)
+        last_10 = clean_digits[-10:] if len(clean_digits) >= 10 else clean_digits
+        window = WhatsAppConversationWindow.objects.filter(
+            Q(phone=clean_digits) | Q(phone__endswith=last_10)
+        ).first()
+
+        if window and window.is_window_active():
+            logger.info(f"[24-Hour Rule] Active session window for {recipient}. Sending free-form WhatsApp message.")
+            wa_result = send_whatsapp_freeform_message(recipient=recipient, content=content)
+            if wa_result['success']:
+                msg_id = wa_result.get('message_id')
+                log = NotificationLog.objects.create(
+                    complaint=complaint,
+                    recipient=recipient,
+                    channel_attempted=NotificationLog.Channel.WHATSAPP,
+                    message_type=message_type,
+                    content=content,
+                    status=NotificationLog.Status.SENT,
+                    fallback_used=False,
+                    whatsapp_message_id=msg_id
+                )
+                return {'status': 'SENT', 'channel': 'WHATSAPP', 'log_id': log.id, 'message_id': msg_id}
+        else:
+            logger.info(f"[24-Hour Rule] Recipient {recipient} outside 24h WhatsApp session window. Dispatched via SMS per Meta policy.")
+            sms_parts_count = calculate_sms_parts(content)
+            sms_result = send_sparrow_sms(
+                recipient=recipient,
+                message_type=message_type,
+                content=content,
+                complaint=complaint
+            )
+            log_status = NotificationLog.Status.SENT if sms_result.get('success') else NotificationLog.Status.FAILED
+            log = NotificationLog.objects.create(
+                complaint=complaint,
+                recipient=recipient,
+                channel_attempted=NotificationLog.Channel.SMS,
+                message_type=message_type,
+                content=content,
+                status=log_status,
+                fallback_used=False,
+                sms_parts=sms_parts_count,
+                error_message="Dispatched via SMS (Outside 24-hour WhatsApp customer care window)."
+            )
+            return {
+                'status': log_status,
+                'channel': 'SMS',
+                'log_id': log.id,
+                'sms_parts': sms_parts_count,
+                'outside_24h_window': True
+            }
+
+    # Step 2: Attempt WhatsApp Template Message
+    target_lang = 'en'
+    if complaint:
+        comp_lang = getattr(complaint, 'language', None)
+        cit_lang = getattr(complaint.citizen, 'preferred_language', None) if complaint.citizen else None
+        if comp_lang and comp_lang.lower() in ['ne', 'nepali']:
+            target_lang = 'ne'
+        elif cit_lang and cit_lang.lower() in ['ne', 'nepali']:
+            target_lang = 'ne'
+
     wa_result = send_whatsapp_message(
         recipient=recipient,
         message_type=message_type,
         content=content,
-        complaint=complaint
+        complaint=complaint,
+        language=target_lang
     )
 
     if wa_result['success']:
@@ -92,6 +193,7 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
             message_type=message_type,
             content=content,
             status=NotificationLog.Status.SENT,
+            delivery_status='sent',
             fallback_used=False,
             whatsapp_message_id=msg_id
         )
@@ -103,7 +205,8 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
                 wamid=msg_id,
                 message_type=message_type,
                 recipient=recipient,
-                content=content[:500]
+                content=content[:500],
+                delivery_status=OutboundWhatsAppMessage.DeliveryStatus.SENT
             )
             complaint.department_notification_wamid = msg_id
             complaint.save(update_fields=['department_notification_wamid'])
@@ -216,4 +319,34 @@ def dispatch_department_reply_task(reply_id: int):
 def process_department_reply_task(reply_id: int):
     """Alias for dispatch_department_reply_task ensuring backward compatibility."""
     return dispatch_department_reply_task(reply_id)
+
+
+@shared_task(name='notifications.tasks.check_whatsapp_health_task')
+def check_whatsapp_health_task():
+    """
+    Daily periodic check (and on-demand) of WhatsApp Business API health:
+    - Validates token
+    - Inspects phone number quality rating and messaging tier limit
+    - Checks template approval statuses
+    - Stores outcome in WhatsAppHealthStatus for Super Admin visibility
+    """
+    from .services.whatsapp_service import check_meta_whatsapp_health
+    from .models import WhatsAppHealthStatus
+
+    result = check_meta_whatsapp_health()
+    health, _ = WhatsAppHealthStatus.objects.get_or_create(id=1)
+    health.is_token_valid = result['is_token_valid']
+    health.phone_number_status = result['phone_number_status']
+    health.quality_rating = result['quality_rating']
+    health.messaging_limit_tier = result['messaging_limit_tier']
+    health.template_issues = result['template_issues']
+    health.alerts = result['alerts']
+    health.save()
+
+    logger.info(
+        f"[WhatsApp Health Check] Token valid: {health.is_token_valid}, "
+        f"Quality: {health.quality_rating}, Tier: {health.messaging_limit_tier}, Alerts: {len(health.alerts)}"
+    )
+    return result
+
 
