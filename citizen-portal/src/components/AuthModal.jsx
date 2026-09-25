@@ -12,7 +12,6 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   const [consent, setConsent] = useState(true);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [debugOtp, setDebugOtp] = useState('');
   const [whatsappEnabled, setWhatsappEnabled] = useState(false);
 
   useEffect(() => {
@@ -41,10 +40,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
 
     setLoading(true);
     try {
-      const res = await apiClient.post('/auth/citizen/request-otp/', { phone });
-      if (res.data.debug_otp) {
-        setDebugOtp(res.data.debug_otp);
-      }
+      await apiClient.post('/auth/citizen/request-otp/', { phone });
       setStep('otp');
     } catch (err) {
       setError(err.response?.data?.error || 'Failed to send OTP. Please check your number.');
@@ -191,13 +187,6 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
                   Change
                 </button>
               </div>
-
-              {debugOtp && (
-                <div className="p-2.5 bg-blue-50 border border-blue-200 text-blue-800 text-xs rounded flex items-center space-x-2">
-                  <CheckCircle className="w-4 h-4 shrink-0 text-blue-600" />
-                  <span>Dev Mock Code: <strong>{debugOtp}</strong></span>
-                </div>
-              )}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">

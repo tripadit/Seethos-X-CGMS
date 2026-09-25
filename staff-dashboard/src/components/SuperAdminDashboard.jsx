@@ -138,7 +138,6 @@ export default function SuperAdminDashboard({ activeSubTab }) {
   const [newPhoneNumber, setNewPhoneNumber] = useState('');
   const [confirmationCode, setConfirmationCode] = useState('');
   const [phoneStep, setPhoneStep] = useState('request'); // 'request' | 'confirm'
-  const [debugOtp, setDebugOtp] = useState('');
   const [phoneActionLoading, setPhoneActionLoading] = useState(false);
 
   // Contact History Modal State
@@ -398,10 +397,9 @@ export default function SuperAdminDashboard({ activeSubTab }) {
     setPhoneActionLoading(true);
 
     try {
-      const res = await apiClient.post(`/departments/${selectedDept.id}/request-phone-change/`, {
+      await apiClient.post(`/departments/${selectedDept.id}/request-phone-change/`, {
         new_phone: newPhoneNumber.trim(),
       });
-      if (res.data.debug_otp) setDebugOtp(res.data.debug_otp);
       setPhoneStep('confirm');
     } catch (err) {
       alert(err.response?.data?.error || 'Failed to initiate phone change.');
@@ -1467,13 +1465,6 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                   <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded">
                     Confirmation code dispatched to <strong>{newPhoneNumber}</strong>.
                   </div>
-
-                  {debugOtp && (
-                    <div className="p-2.5 bg-blue-50 border border-blue-200 text-blue-800 rounded flex items-center space-x-2">
-                      <CheckCircle2 className="w-4 h-4 text-blue-600 shrink-0" />
-                      <span>Mock OTP Code: <strong>{debugOtp}</strong></span>
-                    </div>
-                  )}
 
                   <div>
                     <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
