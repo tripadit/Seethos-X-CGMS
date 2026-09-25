@@ -7,6 +7,7 @@ from django.contrib.gis.geos import GEOSGeometry
 from django.utils import timezone
 from authentication.models import User, Citizen
 from masterdata.models import Ward, Department, Category, DepartmentContactHistory
+from grievances.models import Complaint
 
 
 DEPARTMENTS_DATA = [
@@ -615,6 +616,18 @@ class Command(BaseCommand):
                 'temp_password': temp_pass
             })
             self.stdout.write(f"  - [{d['id']}] {d['name_ne']} / {d['name']} -> {d['username']}")
+
+        # Ensure any legacy dummy departments not in the official 20 are deactivated
+        valid_dept_codes = [d['code'] for d in DEPARTMENTS_DATA]
+        legacy_depts = Department.objects.exclude(code__in=valid_dept_codes)
+        if legacy_depts.exists():
+            urban_dept = created_departments.get('DEPT_URBAN_INFRA')
+            for ld in legacy_depts:
+                Complaint.objects.filter(department=ld).update(department=urban_dept)
+                Category.objects.filter(default_department=ld).update(default_department=urban_dept)
+                ld.is_active = False
+                ld.save(update_fields=['is_active'])
+            self.stdout.write(f"  - Deactivated {legacy_depts.count()} legacy departments not in official list.")
 
         self.stdout.write("Seeding 25 Grievance Categories (mapped to 20 Departments + 'Other / Not sure')...")
         for cat in CATEGORIES_DATA:

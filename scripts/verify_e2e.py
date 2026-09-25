@@ -217,19 +217,20 @@ def verify_all():
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
     # 8a: Direct Contact Override with reason
-    dept2 = Department.objects.get(id=2)
-    override_res = requests.post(f"{BASE_URL}/departments/{dept2.id}/override-contact/", json={
+    sanitation_dept = Department.objects.get(code='DEPT_SANITATION')
+    orig_sanitation_phone = sanitation_dept.head_phone
+    orig_sanitation_name = sanitation_dept.head_name
+    override_res = requests.post(f"{BASE_URL}/departments/{sanitation_dept.id}/override-contact/", json={
         "head_name": "Binod Pathak (Updated)",
         "head_phone": "9849525165",
         "reason": "Official municipal directory update authorized by Executive Officer."
     }, headers=admin_headers)
     assert override_res.status_code == 200
-    dept2.refresh_from_db()
-    assert dept2.head_phone == "9849525165"
+    sanitation_dept.refresh_from_db()
+    assert sanitation_dept.head_phone == "9849525165"
     print("SUCCESS: Super Admin override updated contact immediately and logged in AuditLog.")
 
     # 8b: Reassignment with Fresh SLA
-    sanitation_dept = Department.objects.get(id=2)
     reassign_res = requests.post(f"{BASE_URL}/grievances/{primary_id}/reassign/", json={
         "to_department_id": sanitation_dept.id,
         "reason": "Electrical line repair created roadside debris requiring sanitation cleanup."
@@ -310,6 +311,9 @@ def verify_all():
     dept_user.save()
     admin_user.password = orig_admin_pass
     admin_user.save()
+    sanitation_dept.head_phone = orig_sanitation_phone
+    sanitation_dept.head_name = orig_sanitation_name
+    sanitation_dept.save(update_fields=['head_phone', 'head_name'])
 
     print("\n" + "="*70)
     print("ALL CGMS END-TO-END VERIFICATION CHECKS PASSED SUCCESSFULLY (MOCKED)!")
