@@ -27,7 +27,8 @@ def verify_all():
     cache.clear()
 
     cit_phone = "+9779811223344"
-    Complaint.objects.filter(citizen__phone=cit_phone).update(status=Complaint.Status.CLOSED)
+    Complaint.objects.filter(citizen__phone=cit_phone).delete()
+    Complaint.objects.filter(citizen__phone="+9779822334455").delete()
 
     # ------------------------------------------------------------------
     # Step 1: Citizen OTP Registration & Session Issue
@@ -314,6 +315,15 @@ def verify_all():
     sanitation_dept.head_phone = orig_sanitation_phone
     sanitation_dept.head_name = orig_sanitation_name
     sanitation_dept.save(update_fields=['head_phone', 'head_name'])
+
+    # Clean up temporary test artifacts created during E2E run
+    from notifications.models import NotificationLog
+    test_phones = [cit_phone, p_phone]
+    NotificationLog.objects.filter(recipient__in=test_phones).delete()
+    Complaint.objects.filter(citizen__phone__in=test_phones).delete()
+    Citizen.objects.filter(phone__in=test_phones).delete()
+    User.objects.filter(phone__in=test_phones).delete()
+    key_obj.delete()
 
     print("\n" + "="*70)
     print("ALL CGMS END-TO-END VERIFICATION CHECKS PASSED SUCCESSFULLY (MOCKED)!")
