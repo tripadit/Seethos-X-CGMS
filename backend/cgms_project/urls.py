@@ -17,6 +17,9 @@ urlpatterns = [
     path('api/v1/grievances/', include('grievances.urls')),
     path('api/v1/notifications/', include('notifications.urls')),
 
+    # Partner API for Municipality App (Server-to-Server)
+    path('api/partner/v1/', include('masterdata.partner_urls')),
+
     # Direct convenient top-level aliases for wards/departments/categories for frontend
     path('api/v1/', include('masterdata.urls')),
 

@@ -113,6 +113,7 @@ class Complaint(models.Model):
     # SLA 1: Resolution SLA (complaint assigned -> resolved)
     assigned_at = models.DateTimeField(null=True, blank=True)
     resolution_deadline = models.DateTimeField(null=True, blank=True)
+    sla_reminder_sent = models.BooleanField(default=False, help_text="Sent 75% SLA reminder SMS to department head.")
     is_resolution_breached = models.BooleanField(default=False)
 
     # SLA 2: Department Head Reply SLA (department notified -> they respond)
@@ -135,6 +136,11 @@ class Complaint(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+
+    def save(self, *args, **kwargs):
+        if not self.token:
+            self.token = self.generate_token()
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"[{self.token}] {self.title} ({self.status})"

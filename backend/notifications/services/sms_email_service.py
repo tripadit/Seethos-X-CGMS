@@ -67,7 +67,7 @@ def calculate_sms_parts(text: str) -> int:
 def send_sparrow_sms(
     recipient: str,
     message_type: str,
-    content: str,
+    content: Optional[str] = None,
     complaint=None,
     max_retries: int = 3
 ) -> Dict[str, Any]:
@@ -80,10 +80,15 @@ def send_sparrow_sms(
     Parses JSON response and logs specific Sparrow error codes (1002, 1008, 1011, 1013).
     Supports configurable offline mock for automated tests and development.
     """
+    if content is None:
+        content = message_type
+        message_type = 'GENERAL'
     logger.info(
         f"[Sparrow SMS Dispatch] To: {recipient} | Type: {message_type} | "
         f"Complaint: {getattr(complaint, 'token', 'N/A')} | Content: {content[:80]}..."
     )
+
+    sms_parts = calculate_sms_parts(content)
 
     # 1. Enforce local 10-digit format and reject malformed numbers before network hit
     try:
@@ -97,22 +102,52 @@ def send_sparrow_sms(
             'response_code': 1011,
             'error': err,
             'mock': getattr(settings, 'SPARROW_SMS_USE_MOCK', True),
+            'sms_parts': sms_parts,
+        }
+
+    # 2. SMS Safety Check:
+    # When SMS_ALLOWLIST is configured, SMS dispatches go ONLY to allowlisted numbers.
+    raw_allowlist = getattr(settings, 'SMS_ALLOWLIST', [])
+    if isinstance(raw_allowlist, str):
+        raw_allowlist = [p.strip() for p in raw_allowlist.split(',') if p.strip()]
+    clean_allowlist = []
+    for item in raw_allowlist:
+        try:
+            clean_allowlist.append(normalize_sparrow_phone(item))
+        except ValueError:
+            pass
+
+    if clean_allowlist and clean_recipient not in clean_allowlist:
+        logger.warning(
+            f"[Sparrow SMS Safety] BLOCKED_BY_ALLOWLIST: Recipient {clean_recipient} is not in SMS_ALLOWLIST ({clean_allowlist}). Dispatch blocked."
+        )
+        return {
+            'success': False,
+            'channel': 'SMS',
+            'response_code': 403,
+            'status': 'blocked',
+            'reason': 'BLOCKED_BY_ALLOWLIST',
+            'error': f"BLOCKED_BY_ALLOWLIST: SMS to {clean_recipient} blocked by allowlist safety check.",
+            'mock': getattr(settings, 'SPARROW_SMS_USE_MOCK', True),
+            'sms_parts': sms_parts
         }
 
     use_mock = getattr(settings, 'SPARROW_SMS_USE_MOCK', True)
     token = getattr(settings, 'SPARROW_SMS_TOKEN', '').strip()
 
-    # 2. Configurable Mock Mode (offline testing / CI without burning credits)
+    # 3. Configurable Mock Mode (offline testing / CI without burning credits)
     if use_mock or not token:
         if getattr(settings, 'MOCK_SPARROW_SMS_SUCCESS', True):
-            logger.info(f"[Sparrow SMS Mock Success] Dispatched SMS to {clean_recipient}")
+            logger.info(f"[Sparrow SMS Mock Success] Dispatched SMS to {clean_recipient} ({sms_parts} parts)")
             return {
                 'success': True,
+                'status': 'SENT',
                 'channel': 'SMS',
                 'response_code': 200,
                 'count': 1,
                 'mock': True,
-                'error': None
+                'error': None,
+                'sms_parts': sms_parts
             }
         else:
             err = "Sparrow SMS Error (1013): Insufficient Credits (Simulated Mock Failure)"
@@ -122,12 +157,13 @@ def send_sparrow_sms(
                 'channel': 'SMS',
                 'response_code': 1013,
                 'mock': True,
-                'error': err
+                'error': err,
+                'sms_parts': sms_parts
             }
 
-    # 3. Real HTTP POST to Sparrow SMS Gateway
+    # 4. Real HTTP POST to Sparrow SMS Gateway
     api_url = getattr(settings, 'SPARROW_SMS_API_URL', 'https://api.sparrowsms.com/v2/sms/')
-    from_sender = getattr(settings, 'SPARROW_SMS_FROM', 'CGMS').strip()
+    from_sender = getattr(settings, 'SPARROW_SMS_FROM', 'TheAlert').strip()
 
     payload = {
         'token': token,
@@ -155,6 +191,7 @@ def send_sparrow_sms(
                 logger.info(f"[Sparrow SMS Sent] Queued to {clean_recipient}: {data.get('response', 'Success')}")
                 return {
                     'success': True,
+                    'status': 'SENT',
                     'channel': 'SMS',
                     'response_code': 200,
                     'count': data.get('count', 1),
@@ -214,9 +251,10 @@ def check_sparrow_sms_credit() -> Dict[str, Any]:
 
     if use_mock or not token:
         return {
-            'credits_available': 9999,
+            'credits_available': None,
             'response_code': 200,
             'mock': True,
+            'display_text': 'Mock mode',
             'error': None
         }
 

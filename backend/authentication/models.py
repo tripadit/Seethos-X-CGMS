@@ -11,7 +11,7 @@ class User(AbstractUser):
         CITIZEN = 'CITIZEN', 'Citizen'
 
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.CITIZEN)
-    phone = models.CharField(max_length=20, unique=True, null=True, blank=True)
+    phone = models.CharField(max_length=20, null=True, blank=True)
     department = models.ForeignKey(
         'masterdata.Department',
         on_delete=models.SET_NULL,
@@ -20,6 +20,26 @@ class User(AbstractUser):
         related_name='staff_members'
     )
     is_phone_verified = models.BooleanField(default=False)
+    must_change_password = models.BooleanField(default=False)
+    failed_login_attempts = models.PositiveIntegerField(default=0)
+    locked_until = models.DateTimeField(null=True, blank=True)
+
+    def is_locked(self):
+        if self.locked_until and timezone.now() < self.locked_until:
+            return True
+        return False
+
+    def record_failed_login(self):
+        self.failed_login_attempts += 1
+        if self.failed_login_attempts >= 5:
+            self.locked_until = timezone.now() + timedelta(minutes=15)
+        self.save(update_fields=['failed_login_attempts', 'locked_until'])
+
+    def reset_failed_logins(self):
+        if self.failed_login_attempts > 0 or self.locked_until:
+            self.failed_login_attempts = 0
+            self.locked_until = None
+            self.save(update_fields=['failed_login_attempts', 'locked_until'])
 
     def is_super_admin(self):
         return self.role == self.Role.SUPER_ADMIN or self.is_superuser

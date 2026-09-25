@@ -13,6 +13,17 @@ import {
 
 export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
   const isSuperAdmin = user.role === 'SUPER_ADMIN';
+  const [whatsappEnabled, setWhatsappEnabled] = React.useState(false);
+
+  React.useEffect(() => {
+    apiClient.get('/config-status/')
+      .then(res => {
+        if (res.data && res.data.whatsapp_enabled) {
+          setWhatsappEnabled(true);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const handleExportPDF = async () => {
     try {
@@ -120,7 +131,7 @@ export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
             <>
               <button
                 onClick={() => setActiveTab('complaints')}
-                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors ${
+                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   activeTab === 'complaints'
                     ? 'bg-[#1E3A5F] text-white font-semibold'
                     : 'text-slate-400 hover:text-white'
@@ -130,17 +141,17 @@ export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
               </button>
               <button
                 onClick={() => setActiveTab('departments')}
-                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors ${
+                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   activeTab === 'departments'
                     ? 'bg-[#1E3A5F] text-white font-semibold'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Departments & Contact Confirmation
+                Departments & Contacts
               </button>
               <button
                 onClick={() => setActiveTab('categories')}
-                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors ${
+                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   activeTab === 'categories'
                     ? 'bg-[#1E3A5F] text-white font-semibold'
                     : 'text-slate-400 hover:text-white'
@@ -150,24 +161,46 @@ export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
               </button>
               <button
                 onClick={() => setActiveTab('notifications')}
-                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors ${
+                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   activeTab === 'notifications'
                     ? 'bg-[#1E3A5F] text-white font-semibold'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Notification Audit (WhatsApp / SMS Fallback)
+                Notification Logs
               </button>
               <button
-                onClick={() => setActiveTab('unmatched')}
-                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors ${
-                  activeTab === 'unmatched'
+                onClick={() => setActiveTab('audit_logs')}
+                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                  activeTab === 'audit_logs'
                     ? 'bg-[#1E3A5F] text-white font-semibold'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Unmatched WhatsApp Replies
+                System Audit Logs
               </button>
+              <button
+                onClick={() => setActiveTab('partner_keys')}
+                className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                  activeTab === 'partner_keys'
+                    ? 'bg-[#1E3A5F] text-white font-semibold'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Partner API Keys
+              </button>
+              {whatsappEnabled && (
+                <button
+                  onClick={() => setActiveTab('unmatched')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                    activeTab === 'unmatched'
+                      ? 'bg-[#1E3A5F] text-white font-semibold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Unmatched WhatsApp Replies
+                </button>
+              )}
             </>
           ) : (
             <>

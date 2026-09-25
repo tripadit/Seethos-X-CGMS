@@ -56,6 +56,9 @@ class WhatsAppWebhookView(views.APIView):
         }
     )
     def get(self, request):
+        if not getattr(settings, 'WHATSAPP_ENABLED', False):
+            return HttpResponse('Not Found', status=404)
+
         mode = request.GET.get('hub.mode')
         token = request.GET.get('hub.verify_token')
         challenge = request.GET.get('hub.challenge')
@@ -75,6 +78,9 @@ class WhatsAppWebhookView(views.APIView):
         responses={200: OpenApiResponse(description="Event received and processed.")}
     )
     def post(self, request):
+        if not getattr(settings, 'WHATSAPP_ENABLED', False):
+            return HttpResponse('Not Found', status=404)
+
         # 1. Real HMAC SHA-256 Signature Verification
         app_secret = getattr(settings, 'WHATSAPP_APP_SECRET', '').strip()
         signature_header = request.headers.get('X-Hub-Signature-256', '')
@@ -550,12 +556,21 @@ class WhatsAppHealthView(views.APIView):
     """
     permission_classes = [IsSuperAdminUser]
 
+    def initial(self, request, *args, **kwargs):
+        if not getattr(settings, 'WHATSAPP_ENABLED', False):
+            from django.http import Http404
+            raise Http404("WhatsApp integration is paused.")
+        super().initial(request, *args, **kwargs)
+
     @extend_schema(
         tags=['Notifications'],
         description="Inspect WhatsApp Business API health status, quality rating, and active alerts.",
         responses={200: OpenApiResponse(description="WhatsApp Health Status")}
     )
     def get(self, request):
+        if not getattr(settings, 'WHATSAPP_ENABLED', False):
+            return Response({'error': 'WhatsApp integration is paused.'}, status=status.HTTP_404_NOT_FOUND)
+
         health = WhatsAppHealthStatus.objects.order_by('-last_checked_at').first()
         if not health:
             check_whatsapp_health_task()
@@ -581,6 +596,9 @@ class WhatsAppHealthView(views.APIView):
         responses={200: OpenApiResponse(description="WhatsApp health check refreshed.")}
     )
     def post(self, request):
+        if not getattr(settings, 'WHATSAPP_ENABLED', False):
+            return Response({'error': 'WhatsApp integration is paused.'}, status=status.HTTP_404_NOT_FOUND)
+
         result = check_whatsapp_health_task()
         health = WhatsAppHealthStatus.objects.order_by('-last_checked_at').first()
         return Response({

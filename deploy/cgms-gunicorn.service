@@ -1,0 +1,22 @@
+[Unit]
+Description=Gunicorn daemon for Budhanilkantha Municipality CGMS
+After=network.target postgresql.service redis-server.service
+
+[Service]
+Type=notify
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/cgms/backend
+EnvironmentFile=/var/www/cgms/backend/.env
+ExecStart=/var/www/cgms/.venv/bin/gunicorn \
+    -c /var/www/cgms/deploy/gunicorn.conf.py \
+    cgms_project.wsgi:application
+ExecReload=/bin/kill -s HUP $MAINPID
+KillMode=mixed
+TimeoutStopSec=30
+PrivateTmp=true
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

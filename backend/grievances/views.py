@@ -154,12 +154,17 @@ class ComplaintSubmitView(generics.CreateAPIView):
                 complaint_id=complaint.id
             )
         else:
-            # Notify Citizen
-            cit_msg = (
-                f"Your grievance has been submitted successfully! "
-                f"Tracking Token: {complaint.token}. "
-                f"Category: {category.name}. "
-                f"Expected resolution within {category.default_sla_hours} hours."
+            # Notify Citizen using SMS template
+            from notifications.sms_templates import (
+                citizen_confirmation_template,
+                department_new_complaint_template,
+                super_admin_unassigned_template,
+            )
+            cat_name = category.name if complaint.language == 'en' else (category.name_ne or category.name)
+            cit_msg = citizen_confirmation_template(
+                token=complaint.token,
+                category=cat_name,
+                language=complaint.language
             )
             send_notification_task.delay(
                 recipient=citizen.phone,
@@ -171,14 +176,31 @@ class ComplaintSubmitView(generics.CreateAPIView):
             # Notify Department Head if assigned and confirmed phone exists
             dept = complaint.department
             if dept and dept.effective_phone and not requires_review:
-                dept_msg = (
-                    f"New grievance assigned: [{complaint.token}] {complaint.title}. "
-                    f"Priority: {complaint.priority}. SLA: {category.default_sla_hours} hours."
+                dept_msg = department_new_complaint_template(
+                    dept_name=dept.name,
+                    token=complaint.token,
+                    category=category.name,
+                    short_description=complaint.description,
+                    language='en'
                 )
                 send_notification_task.delay(
                     recipient=dept.effective_phone,
                     message_type='DEPT_NEW_ASSIGNMENT',
                     content=dept_msg,
+                    complaint_id=complaint.id
+                )
+            elif not dept:
+                # "Other / Not sure" unassigned category -> Alert Super Admin
+                from django.conf import settings
+                super_admin_phone = getattr(settings, 'SUPER_ADMIN_PHONE', '9705689558')
+                admin_msg = super_admin_unassigned_template(
+                    token=complaint.token,
+                    category=category.name
+                )
+                send_notification_task.delay(
+                    recipient=super_admin_phone,
+                    message_type='SUPER_ADMIN_UNASSIGNED_ALERT',
+                    content=admin_msg,
                     complaint_id=complaint.id
                 )
 
@@ -247,18 +269,29 @@ class ComplaintReopenView(generics.GenericAPIView):
         complaint.reopen_reason = reason
         complaint.save(update_fields=['status', 'reopen_count', 'reopened_at', 'reopen_reason'])
 
-        # Notify Citizen and Department
-        send_notification_task.delay(
-            recipient=complaint.citizen.phone,
-            message_type='COMPLAINT_REOPENED_CITIZEN',
-            content=f"Your grievance {complaint.token} has been reopened. Reason: {reason}",
-            complaint_id=complaint.id
+        # Audit Log
+        from masterdata.models import AuditLog
+        AuditLog.objects.create(
+            action=AuditLog.Action.STATUS_CHANGE,
+            performed_by=request.user if request.user.is_authenticated else None,
+            target_entity='Complaint',
+            target_id=complaint.token,
+            details={'action': 'REOPEN', 'reason': reason}
         )
+
+        # Notify Department Head via SMS template
+        from notifications.sms_templates import department_reopened_template
         if complaint.department and complaint.department.effective_phone:
+            dept_msg = department_reopened_template(
+                dept_name=complaint.department.name,
+                token=complaint.token,
+                reason=reason,
+                language='en'
+            )
             send_notification_task.delay(
                 recipient=complaint.department.effective_phone,
                 message_type='COMPLAINT_REOPENED_DEPT',
-                content=f"Citizen has reopened grievance {complaint.token}. Reason: {reason}",
+                content=dept_msg,
                 complaint_id=complaint.id
             )
 
@@ -331,6 +364,23 @@ class ComplaintViewSet(viewsets.ModelViewSet):
         if category_param:
             qs = qs.filter(category_id=category_param)
 
+        department_param = self.request.query_params.get('department')
+        if department_param:
+            qs = qs.filter(department_id=department_param)
+
+        needs_assignment = self.request.query_params.get('needs_assignment')
+        if needs_assignment is not None and needs_assignment.lower() in ('1', 'true'):
+            qs = qs.filter(department__isnull=True)
+
+        overdue = self.request.query_params.get('overdue')
+        if overdue is not None and overdue.lower() in ('1', 'true'):
+            now = timezone.now()
+            qs = qs.filter(
+                Q(is_resolution_breached=True) |
+                Q(is_reply_breached=True) |
+                Q(resolution_deadline__lt=now, status__in=[Complaint.Status.SUBMITTED, Complaint.Status.ASSIGNED, Complaint.Status.UNDER_REVIEW])
+            )
+
         ward_param = self.request.query_params.get('ward')
         if ward_param:
             qs = qs.filter(effective_ward__number=ward_param)
@@ -376,9 +426,16 @@ class ComplaintViewSet(viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
 
         new_status = serializer.validated_data['status']
-        res_notes = serializer.validated_data.get('resolution_notes', '')
+        res_notes = serializer.validated_data.get('resolution_notes', '').strip()
         res_proof = request.FILES.get('resolution_proof')
 
+        if new_status == Complaint.Status.RESOLVED and not res_notes:
+            return Response(
+                {'error': 'A resolution note is required when resolving a grievance.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        old_status = complaint.status
         complaint.status = new_status
         if res_notes:
             complaint.resolution_notes = res_notes
@@ -392,9 +449,28 @@ class ComplaintViewSet(viewsets.ModelViewSet):
 
         complaint.save()
 
-        # Notify citizen and linked duplicate citizens of resolution
+        # Audit Log
+        from masterdata.models import AuditLog
+        AuditLog.objects.create(
+            action=AuditLog.Action.STATUS_CHANGE,
+            performed_by=request.user,
+            target_entity='Complaint',
+            target_id=complaint.token,
+            details={
+                'old_status': old_status,
+                'new_status': new_status,
+                'resolution_notes': res_notes
+            }
+        )
+
+        # Notify citizen only on RESOLVED (IN_PROGRESS sends no SMS to save credits)
         if new_status == Complaint.Status.RESOLVED:
-            msg = f"Your grievance {complaint.token} has been RESOLVED. Resolution remarks: {res_notes or 'Resolved on-site.'}"
+            from notifications.sms_templates import citizen_resolved_template
+            msg = citizen_resolved_template(
+                token=complaint.token,
+                note=res_notes,
+                language=complaint.language
+            )
             send_notification_task.delay(
                 recipient=complaint.citizen.phone,
                 message_type='STATUS_RESOLVED_CITIZEN',
@@ -408,10 +484,15 @@ class ComplaintViewSet(viewsets.ModelViewSet):
                 dup.resolved_at = complaint.resolved_at
                 dup.resolution_notes = f"Resolved via primary grievance {complaint.token}."
                 dup.save(update_fields=['status', 'resolved_at', 'resolution_notes'])
+                dup_msg = citizen_resolved_template(
+                    token=dup.token,
+                    note=res_notes,
+                    language=dup.language
+                )
                 send_notification_task.delay(
                     recipient=dup.citizen.phone,
                     message_type='DUPLICATE_RESOLVED_CITIZEN',
-                    content=f"Good news! The reported issue in your ward ({dup.token}) has been RESOLVED.",
+                    content=dup_msg,
                     complaint_id=dup.id
                 )
 
@@ -465,6 +546,8 @@ class ComplaintViewSet(viewsets.ModelViewSet):
         Per core design rule:
         - Grants a FRESH SLA window from the moment of reassignment.
         - Records ReassignmentLog with old/new deadlines and author.
+        - Records AuditLog.
+        - Dispatches SMS to new department head.
         """
         complaint = self.get_object()
         serializer = ComplaintReassignSerializer(data=request.data)
@@ -477,6 +560,7 @@ class ComplaintViewSet(viewsets.ModelViewSet):
         old_deadline = complaint.resolution_deadline
         new_res_deadline = now + timedelta(hours=complaint.category.default_sla_hours)
         new_reply_deadline = now + timedelta(hours=complaint.category.default_reply_sla_hours)
+        old_dept_name = complaint.department.name if complaint.department else "Unassigned"
 
         ReassignmentLog.objects.create(
             complaint=complaint,
@@ -502,12 +586,34 @@ class ComplaintViewSet(viewsets.ModelViewSet):
         complaint.requires_manual_review = False
         complaint.save()
 
-        # Notify new department head
+        # Audit Log
+        from masterdata.models import AuditLog
+        AuditLog.objects.create(
+            action=AuditLog.Action.REASSIGNMENT,
+            performed_by=request.user,
+            target_entity='Complaint',
+            target_id=complaint.token,
+            details={
+                'from_department': old_dept_name,
+                'to_department': to_dept.name,
+                'reason': reason,
+                'new_sla_hours': complaint.category.default_sla_hours
+            }
+        )
+
+        # Notify new department head via SMS template
+        from notifications.sms_templates import department_reassigned_template
         if to_dept.effective_phone:
+            dept_msg = department_reassigned_template(
+                dept_name=to_dept.name,
+                token=complaint.token,
+                reason=reason,
+                language='en'
+            )
             send_notification_task.delay(
                 recipient=to_dept.effective_phone,
                 message_type='DEPT_REASSIGNED_ASSIGNMENT',
-                content=f"Reassigned grievance [{complaint.token}]: {complaint.title}. Fresh SLA: {complaint.category.default_sla_hours}h.",
+                content=dept_msg,
                 complaint_id=complaint.id
             )
 

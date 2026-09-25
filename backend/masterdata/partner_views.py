@@ -1,0 +1,444 @@
+import logging
+from datetime import timedelta
+from django.utils import timezone
+from django.conf import settings
+from rest_framework import views, status, permissions
+from rest_framework.response import Response
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+from drf_spectacular.utils import extend_schema, OpenApiResponse
+from rest_framework_simplejwt.tokens import RefreshToken, AccessToken
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
+
+from authentication.models import User, Citizen, OTPRequest
+from authentication.serializers import OTPRequestSerializer
+from authentication.views import is_ratelimited, get_phone_ratelimit_key
+from masterdata.models import Category
+from grievances.models import Complaint
+from grievances.services.routing_service import calculate_rule_based_routing
+from notifications.tasks import send_notification_task
+from notifications.sms_templates import (
+    citizen_otp_template,
+    citizen_confirmation_template,
+    department_new_complaint_template,
+    department_reopened_template,
+    super_admin_unassigned_template,
+)
+from .partner_auth import HasPartnerAPIKey
+
+logger = logging.getLogger(__name__)
+
+
+def partner_error_response(code: str, message: str, http_status=status.HTTP_400_BAD_REQUEST):
+    return Response({'error': {'code': code, 'message': message}}, status=http_status)
+
+
+def get_citizen_from_token(request):
+    """Extracts citizen from Bearer JWT access token."""
+    auth_header = request.headers.get('Authorization', '')
+    if not auth_header.startswith('Bearer '):
+        return None, partner_error_response('UNAUTHORIZED', 'Citizen Bearer authentication token is required.', status.HTTP_401_UNAUTHORIZED)
+    
+    raw_token = auth_header.split(' ', 1)[1].strip()
+    try:
+        validated = AccessToken(raw_token)
+        user_id = validated.get('user_id')
+        user = User.objects.filter(id=user_id, is_active=True).first()
+        if not user:
+            return None, partner_error_response('UNAUTHORIZED', 'User associated with token not found or inactive.', status.HTTP_401_UNAUTHORIZED)
+        citizen = getattr(user, 'citizen_profile', None)
+        if not citizen:
+            citizen, _ = Citizen.objects.get_or_create(user=user, defaults={'phone': user.phone or '', 'full_name': user.get_full_name() or user.username})
+        return citizen, None
+    except (InvalidToken, TokenError) as e:
+        return None, partner_error_response('UNAUTHORIZED', f'Invalid access token: {str(e)}', status.HTTP_401_UNAUTHORIZED)
+
+
+class PartnerOTPRequestView(views.APIView):
+    permission_classes = [HasPartnerAPIKey]
+
+    @extend_schema(
+        tags=['Partner API'],
+        description="Request a 6-digit OTP for citizen authentication via SMS.",
+        request={'application/json': {'type': 'object', 'properties': {'phone': {'type': 'string'}}, 'required': ['phone']}},
+        responses={200: OpenApiResponse(description="OTP dispatched via SMS.")}
+    )
+    def post(self, request):
+        phone = request.data.get('phone', '').strip().replace(' ', '').replace('-', '')
+        if not phone or len(phone) < 8:
+            return partner_error_response('INVALID_PHONE', 'A valid phone number (minimum 8 digits) is required.')
+
+        rate = getattr(settings, 'OTP_REQUEST_RATE_LIMIT', '5/h')
+        if is_ratelimited(request=request, group='partner_otp_req', key=get_phone_ratelimit_key, rate=rate, increment=True):
+            return partner_error_response('RATE_LIMIT_EXCEEDED', 'Too many OTP requests for this phone number. Please try again later.', status.HTTP_429_TOO_MANY_REQUESTS)
+
+        otp = OTPRequest.generate_otp(phone=phone, purpose=OTPRequest.Purpose.CITIZEN_AUTH)
+        msg = citizen_otp_template(otp=otp.code, language='en')
+        send_notification_task.delay(
+            recipient=phone,
+            message_type='CITIZEN_LOGIN_OTP',
+            content=msg
+        )
+
+        resp_data = {'message': 'Verification code sent to citizen via SMS.', 'phone': phone}
+        if getattr(settings, 'DEBUG', False) is True:
+            resp_data['debug_otp'] = otp.code
+
+        return Response(resp_data, status=status.HTTP_200_OK)
+
+
+class PartnerOTPVerifyView(views.APIView):
+    permission_classes = [HasPartnerAPIKey]
+
+    @extend_schema(
+        tags=['Partner API'],
+        description="Verify citizen 6-digit OTP and obtain citizen JWT access token.",
+        request={'application/json': {'type': 'object', 'properties': {'phone': {'type': 'string'}, 'code': {'type': 'string'}, 'full_name': {'type': 'string'}}, 'required': ['phone', 'code']}},
+        responses={200: OpenApiResponse(description="Citizen tokens and profile returned.")}
+    )
+    def post(self, request):
+        phone = request.data.get('phone', '').strip().replace(' ', '').replace('-', '')
+        code = request.data.get('code', '').strip()
+        full_name = request.data.get('full_name', '').strip()
+
+        if not phone or not code:
+            return partner_error_response('VALIDATION_ERROR', 'Both phone and code are required.')
+
+        latest_otp = OTPRequest.objects.filter(
+            phone=phone,
+            purpose=OTPRequest.Purpose.CITIZEN_AUTH,
+            is_verified=False
+        ).order_by('-created_at').first()
+
+        if not latest_otp:
+            return partner_error_response('OTP_EXPIRED', 'No active OTP request found for this phone number. Please request a new OTP.')
+
+        if latest_otp.attempts >= 5:
+            latest_otp.delete()
+            return partner_error_response('OTP_INVALIDATED', 'Maximum verification attempts (5) exceeded. This OTP is invalid.')
+
+        if not latest_otp.is_valid(code):
+            remaining = max(0, 5 - latest_otp.attempts)
+            if remaining == 0:
+                latest_otp.delete()
+                return partner_error_response('OTP_INVALIDATED', 'Maximum verification attempts (5) exceeded. This OTP is invalid.')
+            return partner_error_response('INVALID_CODE', f'Invalid verification code. {remaining} attempt(s) remaining.')
+
+        # Create or fetch Citizen
+        user, _ = User.objects.get_or_create(
+            phone=phone,
+            defaults={
+                'username': f"citizen_{phone[-10:]}",
+                'role': User.Role.CITIZEN,
+                'first_name': full_name or 'Citizen',
+                'is_phone_verified': True,
+            }
+        )
+        citizen, _ = Citizen.objects.get_or_create(
+            user=user,
+            defaults={'phone': phone, 'full_name': full_name or f"Citizen {phone[-4:]}", 'whatsapp_consent': True}
+        )
+
+        refresh = RefreshToken.for_user(user)
+        refresh['phone'] = phone
+        refresh['role'] = user.role
+        refresh['citizen_id'] = citizen.id
+
+        return Response({
+            'tokens': {
+                'refresh': str(refresh),
+                'access': str(refresh.access_token),
+            },
+            'citizen': {
+                'id': citizen.id,
+                'phone': citizen.phone,
+                'full_name': citizen.full_name
+            }
+        }, status=status.HTTP_200_OK)
+
+
+class PartnerCategoriesView(views.APIView):
+    permission_classes = [HasPartnerAPIKey]
+
+    @extend_schema(
+        tags=['Partner API'],
+        description="List active municipal grievance categories with English and Nepali names.",
+        responses={200: OpenApiResponse(description="List of categories.")}
+    )
+    def get(self, request):
+        categories = Category.objects.filter(is_active=True).order_by('id')
+        data = [
+            {
+                'id': cat.id,
+                'code': cat.code,
+                'name_en': cat.name,
+                'name_ne': cat.name_ne or cat.name,
+                'description': cat.description,
+                'sla_hours': cat.default_sla_hours,
+                'priority': cat.default_priority,
+            }
+            for cat in categories
+        ]
+        return Response({'categories': data}, status=status.HTTP_200_OK)
+
+
+class PartnerComplaintCreateListView(views.APIView):
+    permission_classes = [HasPartnerAPIKey]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    @extend_schema(
+        tags=['Partner API'],
+        description="Submit a new complaint on behalf of an authenticated citizen.",
+        responses={201: OpenApiResponse(description="Complaint created successfully.")}
+    )
+    def post(self, request):
+        citizen, err_resp = get_citizen_from_token(request)
+        if err_resp:
+            return err_resp
+
+        category_id = request.data.get('category_id') or request.data.get('category')
+        description = request.data.get('description', '').strip()
+        title = request.data.get('title', '').strip()
+        lat = request.data.get('latitude') or request.data.get('lat')
+        lng = request.data.get('longitude') or request.data.get('lng')
+        language = request.data.get('language', 'ne').strip().lower()
+        if language not in ['en', 'ne']:
+            language = 'ne'
+
+        if not category_id:
+            return partner_error_response('VALIDATION_ERROR', 'category_id is required.')
+        if not description:
+            return partner_error_response('VALIDATION_ERROR', 'description is required.')
+
+        category = Category.objects.filter(id=category_id, is_active=True).first()
+        if not category:
+            return partner_error_response('NOT_FOUND', f'Category #{category_id} not found.')
+
+        if not title:
+            title = description[:50]
+
+        # File validation
+        photo = request.FILES.get('photo') or request.FILES.get('image')
+        if photo:
+            allowed_content_types = ['image/jpeg', 'image/png']
+            if photo.content_type not in allowed_content_types:
+                return partner_error_response('INVALID_FILE_TYPE', 'Attachment must be a JPEG or PNG image.')
+            max_size_bytes = 5 * 1024 * 1024  # 5 MB
+            if photo.size > max_size_bytes:
+                return partner_error_response('FILE_TOO_LARGE', 'Attachment exceeds maximum allowed size of 5 MB.')
+
+        # Location point
+        from django.contrib.gis.geos import Point
+        location_point = None
+        if lat and lng:
+            try:
+                location_point = Point(float(lng), float(lat), srid=4326)
+            except (ValueError, TypeError):
+                location_point = None
+
+        complaint = Complaint(
+            citizen=citizen,
+            category=category,
+            title=title,
+            description=description,
+            language=language,
+            location=location_point,
+            status=Complaint.Status.SUBMITTED,
+            image=photo
+        )
+        complaint.save()
+
+        # Deterministic Category Routing
+        routing_info = calculate_rule_based_routing(category)
+        complaint.department = routing_info['department']
+        complaint.priority = routing_info['priority']
+        complaint.status = routing_info['status']
+        complaint.assigned_at = routing_info['assigned_at']
+        complaint.resolution_deadline = routing_info['resolution_deadline']
+        complaint.dept_notified_at = routing_info['dept_notified_at']
+        complaint.reply_deadline = routing_info['reply_deadline']
+        complaint.requires_manual_review = routing_info['requires_manual_review']
+        complaint.manual_review_reason = routing_info['manual_review_reason']
+        complaint.save()
+
+        # Citizen SMS confirmation
+        cit_msg = citizen_confirmation_template(
+            token=complaint.token,
+            category=category.name if language == 'en' else (category.name_ne or category.name),
+            language=language
+        )
+        send_notification_task.delay(
+            recipient=citizen.phone,
+            message_type='CITIZEN_SUBMISSION_CONFIRM',
+            content=cit_msg,
+            complaint_id=complaint.id
+        )
+
+        # Department Head SMS alert
+        dept = complaint.department
+        if dept and dept.effective_phone:
+            dept_msg = department_new_complaint_template(
+                dept_name=dept.name,
+                token=complaint.token,
+                category=category.name,
+                short_description=complaint.description,
+                language='en'
+            )
+            send_notification_task.delay(
+                recipient=dept.effective_phone,
+                message_type='DEPT_NEW_ASSIGNMENT',
+                content=dept_msg,
+                complaint_id=complaint.id
+            )
+        elif not dept:
+            # Unassigned / "Other" category alert to Super Admin
+            super_admin_phone = getattr(settings, 'SUPER_ADMIN_PHONE', '9705689558')
+            admin_msg = super_admin_unassigned_template(
+                token=complaint.token,
+                category=category.name
+            )
+            send_notification_task.delay(
+                recipient=super_admin_phone,
+                message_type='SUPER_ADMIN_UNASSIGNED_ALERT',
+                content=admin_msg,
+                complaint_id=complaint.id
+            )
+
+        return Response({
+            'message': 'Grievance submitted successfully.',
+            'token': complaint.token,
+            'status': complaint.status,
+            'category': category.name,
+            'department': dept.name if dept else None,
+            'created_at': complaint.created_at.isoformat(),
+        }, status=status.HTTP_201_CREATED)
+
+    @extend_schema(
+        tags=['Partner API'],
+        description="Retrieve all complaints submitted by the authenticated citizen.",
+        responses={200: OpenApiResponse(description="List of citizen complaints.")}
+    )
+    def get(self, request):
+        citizen, err_resp = get_citizen_from_token(request)
+        if err_resp:
+            return err_resp
+
+        complaints = Complaint.objects.filter(citizen=citizen).select_related('category', 'department').order_by('-created_at')
+        results = [
+            {
+                'token': c.token,
+                'title': c.title,
+                'category': c.category.name if c.category else None,
+                'status': c.status,
+                'department': c.department.name if c.department else None,
+                'created_at': c.created_at.isoformat(),
+                'resolved_at': c.resolved_at.isoformat() if c.resolved_at else None,
+            }
+            for c in complaints
+        ]
+        return Response({'complaints': results}, status=status.HTTP_200_OK)
+
+
+class PartnerComplaintDetailView(views.APIView):
+    permission_classes = [HasPartnerAPIKey]
+
+    @extend_schema(
+        tags=['Partner API'],
+        description="Retrieve detailed status and timeline of a complaint by token.",
+        responses={200: OpenApiResponse(description="Complaint details.")}
+    )
+    def get(self, request, token):
+        citizen, err_resp = get_citizen_from_token(request)
+        if err_resp:
+            return err_resp
+
+        complaint = Complaint.objects.filter(token=token, citizen=citizen).select_related('category', 'department').first()
+        if not complaint:
+            return partner_error_response('NOT_FOUND', f'Complaint with token {token} not found for this citizen.', status.HTTP_404_NOT_FOUND)
+
+        replies = [
+            {
+                'id': r.id,
+                'message': r.raw_text,
+                'department': r.department.name if r.department else None,
+                'created_at': r.created_at.isoformat()
+            }
+            for r in complaint.replies.all().order_by('created_at')
+        ]
+
+        can_reopen = False
+        if complaint.status == Complaint.Status.RESOLVED and complaint.resolved_at:
+            delta = timezone.now() - complaint.resolved_at
+            if delta <= timedelta(days=7):
+                can_reopen = True
+
+        return Response({
+            'token': complaint.token,
+            'title': complaint.title,
+            'description': complaint.description,
+            'status': complaint.status,
+            'category': complaint.category.name if complaint.category else None,
+            'department': complaint.department.name if complaint.department else None,
+            'resolution_notes': complaint.resolution_notes,
+            'can_reopen': can_reopen,
+            'created_at': complaint.created_at.isoformat(),
+            'resolved_at': complaint.resolved_at.isoformat() if complaint.resolved_at else None,
+            'replies': replies
+        }, status=status.HTTP_200_OK)
+
+
+class PartnerComplaintReopenView(views.APIView):
+    permission_classes = [HasPartnerAPIKey]
+
+    @extend_schema(
+        tags=['Partner API'],
+        description="Reopen a resolved complaint within the 7-day administrative window.",
+        request={'application/json': {'type': 'object', 'properties': {'reason': {'type': 'string'}}, 'required': ['reason']}},
+        responses={200: OpenApiResponse(description="Complaint reopened.")}
+    )
+    def post(self, request, token):
+        citizen, err_resp = get_citizen_from_token(request)
+        if err_resp:
+            return err_resp
+
+        complaint = Complaint.objects.filter(token=token, citizen=citizen).select_related('department').first()
+        if not complaint:
+            return partner_error_response('NOT_FOUND', f'Complaint with token {token} not found for this citizen.', status.HTTP_404_NOT_FOUND)
+
+        if complaint.status != Complaint.Status.RESOLVED:
+            return partner_error_response('INVALID_STATUS', f'Cannot reopen complaint with status {complaint.status}. Must be RESOLVED.')
+
+        if complaint.resolved_at and (timezone.now() - complaint.resolved_at) > timedelta(days=7):
+            return partner_error_response('WINDOW_EXPIRED', '7-day administrative window for reopening this grievance has expired.')
+
+        reason = request.data.get('reason', '').strip()
+        if not reason:
+            return partner_error_response('VALIDATION_ERROR', 'A reason is required to reopen a complaint.')
+
+        complaint.status = Complaint.Status.UNDER_REVIEW
+        complaint.reopened_at = timezone.now()
+        complaint.reopen_count += 1
+        complaint.reopen_reason = reason
+        complaint.save()
+
+        # Send alert SMS to Department Head
+        dept = complaint.department
+        if dept and dept.effective_phone:
+            sms_msg = department_reopened_template(
+                dept_name=dept.name,
+                token=complaint.token,
+                reason=reason,
+                language='en'
+            )
+            send_notification_task.delay(
+                recipient=dept.effective_phone,
+                message_type='DEPT_COMPLAINT_REOPENED',
+                content=sms_msg,
+                complaint_id=complaint.id
+            )
+
+        return Response({
+            'message': 'Grievance reopened successfully.',
+            'token': complaint.token,
+            'status': complaint.status,
+            'reopen_count': complaint.reopen_count
+        }, status=status.HTTP_200_OK)

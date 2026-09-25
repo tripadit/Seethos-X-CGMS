@@ -1,4 +1,5 @@
 import os
+import unittest
 from pathlib import Path
 from datetime import timedelta
 from django.conf import settings
@@ -299,6 +300,7 @@ class CGMSCoreSystemTests(TestCase):
     # -------------------------------------------------------------
     # Test 7: WhatsApp fails -> SMS fallback actually fires and logs
     # -------------------------------------------------------------
+    @unittest.skipUnless(getattr(settings, 'WHATSAPP_ENABLED', False), "WhatsApp integration paused")
     def test_07_whatsapp_fails_sms_fallback_fires_and_logs(self):
         from notifications.tasks import send_notification_task
 

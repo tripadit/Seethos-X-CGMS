@@ -52,14 +52,51 @@ class StaffLoginSerializer(serializers.Serializer):
     def validate(self, attrs):
         username = attrs.get('username')
         password = attrs.get('password')
-        user = authenticate(username=username, password=password)
 
-        if not user:
+        user = User.objects.filter(username=username).first()
+        if user and user.is_locked():
+            raise serializers.ValidationError(
+                "Account is temporarily locked due to 5 consecutive failed login attempts. "
+                "Please try again after 15 minutes."
+            )
+
+        authenticated_user = authenticate(username=username, password=password)
+
+        if not authenticated_user:
+            if user and (user.role in [User.Role.SUPER_ADMIN, User.Role.DEPT_HEAD] or user.is_superuser):
+                user.record_failed_login()
+                from masterdata.models import AuditLog
+                AuditLog.objects.create(
+                    action=AuditLog.Action.FAILED_LOGIN,
+                    target_entity="User",
+                    target_id=str(user.id),
+                    details={"username": username, "failed_attempts": user.failed_login_attempts}
+                )
+                if user.is_locked():
+                    raise serializers.ValidationError(
+                        "Account has been locked for 15 minutes due to 5 consecutive failed login attempts."
+                    )
+                remaining = max(0, 5 - user.failed_login_attempts)
+                raise serializers.ValidationError(
+                    f"Invalid username or password. {remaining} attempt(s) remaining before 15-minute account lockout."
+                )
             raise serializers.ValidationError("Invalid username or password.")
-        if not user.is_active:
+
+        if not authenticated_user.is_active:
             raise serializers.ValidationError("User account is inactive.")
-        if user.role not in [User.Role.SUPER_ADMIN, User.Role.DEPT_HEAD] and not user.is_superuser:
+
+        if authenticated_user.role not in [User.Role.SUPER_ADMIN, User.Role.DEPT_HEAD] and not authenticated_user.is_superuser:
             raise serializers.ValidationError("Access denied. Staff or administrator privileges required.")
 
-        attrs['user'] = user
+        authenticated_user.reset_failed_logins()
+        from masterdata.models import AuditLog
+        AuditLog.objects.create(
+            action=AuditLog.Action.LOGIN,
+            performed_by=authenticated_user,
+            target_entity="User",
+            target_id=str(authenticated_user.id),
+            details={"username": username}
+        )
+
+        attrs['user'] = authenticated_user
         return attrs

@@ -96,7 +96,40 @@ def hourly_sla_sweep_task():
                 ])
 
     # ---------------------------------------------------------
-    # 2. Resolution SLA Check
+    # 2. 75% Resolution SLA Reminder Check
+    # ---------------------------------------------------------
+    active_complaints = Complaint.objects.filter(
+        status__in=open_statuses,
+        resolution_deadline__isnull=False,
+        sla_reminder_sent=False,
+        department__isnull=False
+    ).select_related('department')
+
+    for complaint in active_complaints:
+        if complaint.created_at and complaint.resolution_deadline:
+            total_duration = complaint.resolution_deadline - complaint.created_at
+            threshold_75 = complaint.created_at + (total_duration * 0.75)
+            if now >= threshold_75 and now < complaint.resolution_deadline:
+                complaint.sla_reminder_sent = True
+                complaint.save(update_fields=['sla_reminder_sent'])
+                dept_phone = complaint.department.effective_phone
+                if dept_phone:
+                    from notifications.sms_templates import department_sla_reminder_template
+                    msg = department_sla_reminder_template(
+                        dept_name=complaint.department.name,
+                        token=complaint.token,
+                        language='en'
+                    )
+                    send_notification_task.delay(
+                        recipient=dept_phone,
+                        message_type='DEPT_SLA_75_REMINDER',
+                        content=msg,
+                        complaint_id=complaint.id
+                    )
+                    reminders_sent += 1
+
+    # ---------------------------------------------------------
+    # 3. Resolution SLA Breach Check -> Escalate to Super Admin
     # ---------------------------------------------------------
     overdue_resolutions = Complaint.objects.filter(
         status__in=open_statuses,
@@ -106,10 +139,14 @@ def hourly_sla_sweep_task():
     ).select_related('department')
 
     res_breached_count = 0
+    from django.conf import settings
+    super_admin_phone = getattr(settings, 'SUPER_ADMIN_PHONE', '9705689558')
+
     for complaint in overdue_resolutions:
         complaint.is_resolution_breached = True
         complaint.save(update_fields=['is_resolution_breached'])
         
+        dept_name = complaint.department.name if complaint.department else 'Unassigned'
         EscalationLog.objects.get_or_create(
             complaint=complaint,
             escalation_type=EscalationLog.Type.RESOLUTION_BREACH,
@@ -122,16 +159,18 @@ def hourly_sla_sweep_task():
         )
         res_breached_count += 1
         
-        # Alert Super Admin
-        admin_users = User.objects.filter(role=User.Role.SUPER_ADMIN, is_active=True)
-        for admin in admin_users:
-            if admin.phone:
-                send_notification_task.delay(
-                    recipient=admin.phone,
-                    message_type='ESCALATION_RESOLUTION_BREACH',
-                    content=f"ESCALATION: Resolution SLA breached for {complaint.token} ({complaint.department}).",
-                    complaint_id=complaint.id
-                )
+        # Alert Super Admin via SMS (SUPER_ADMIN_PHONE setting)
+        from notifications.sms_templates import super_admin_escalation_template
+        escalation_sms = super_admin_escalation_template(
+            token=complaint.token,
+            dept_name=dept_name
+        )
+        send_notification_task.delay(
+            recipient=super_admin_phone,
+            message_type='ESCALATION_RESOLUTION_BREACH',
+            content=escalation_sms,
+            complaint_id=complaint.id
+        )
 
     logger.info(
         f"[SLA Sweep Finished] Reminders sent: {reminders_sent}, "

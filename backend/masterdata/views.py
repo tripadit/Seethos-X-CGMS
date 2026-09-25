@@ -6,21 +6,23 @@ from rest_framework.response import Response
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from django.http import HttpResponse
-from .models import Ward, Department, DepartmentContactHistory, Category
+from .models import Ward, Department, DepartmentContactHistory, Category, AuditLog, PartnerAPIKey
 from .reports import get_system_summary_stats, generate_pdf_report, generate_excel_report
 
 from .serializers import (
     WardSerializer,
     DepartmentSerializer,
     DepartmentContactHistorySerializer,
-    CategorySerializer
+    CategorySerializer,
+    AuditLogSerializer,
+    PartnerAPIKeySerializer
 )
 from authentication.permissions import IsSuperAdminUser
 from authentication.models import OTPRequest
 from notifications.tasks import send_notification_task
 
 class ConfigStatusView(views.APIView):
-    """Returns municipal configuration status, such as whether ward boundaries are placeholder."""
+    """Returns municipal configuration status, such as whether ward boundaries are placeholder and active channel flags."""
     permission_classes = [permissions.AllowAny]
 
     @extend_schema(tags=['Masterdata'])
@@ -28,6 +30,8 @@ class ConfigStatusView(views.APIView):
         return Response({
             'wards_are_placeholder': getattr(settings, 'WARDS_ARE_PLACEHOLDER', True),
             'system_name': 'Budhanilkantha Municipality CGMS',
+            'whatsapp_enabled': getattr(settings, 'WHATSAPP_ENABLED', False),
+            'sparrow_sms_use_mock': getattr(settings, 'SPARROW_SMS_USE_MOCK', True),
         })
 
 class WardListView(generics.ListAPIView):
@@ -105,8 +109,9 @@ class DepartmentViewSet(viewsets.ModelViewSet):
         dept.pending_phone = new_phone
         dept.save(update_fields=['pending_phone'])
 
-        # Queue async OTP delivery
-        msg = f"Confirmation code for updating {dept.name} contact number is: {otp.code}"
+        # Queue async OTP delivery using SMS template
+        from notifications.sms_templates import department_phone_change_otp_template
+        msg = department_phone_change_otp_template(dept_name=dept.name, new_phone=new_phone, otp=otp.code, language='en')
         send_notification_task.delay(
             recipient=new_phone,
             message_type='DEPT_PHONE_CONFIRMATION_OTP',
@@ -118,7 +123,7 @@ class DepartmentViewSet(viewsets.ModelViewSet):
             'department_id': dept.id,
             'pending_phone': new_phone,
         }
-        if settings.DEBUG:
+        if getattr(settings, 'DEBUG', False) is True:
             resp['debug_otp'] = otp.code
 
         return Response(resp, status=status.HTTP_200_OK)
@@ -173,8 +178,138 @@ class DepartmentViewSet(viewsets.ModelViewSet):
         pending_history.confirmed_at = timezone.now()
         pending_history.save(update_fields=['status', 'confirmed_at'])
 
+        from .models import AuditLog
+        AuditLog.objects.create(
+            action=AuditLog.Action.CONTACT_CHANGE,
+            performed_by=request.user,
+            target_entity="Department",
+            target_id=str(dept.id),
+            details={'department': dept.name, 'old_phone': old_num, 'new_phone': dept.head_phone, 'verified': True}
+        )
+
         return Response({
             'message': f"Phone number successfully updated from {old_num} to {dept.head_phone}.",
+            'department': DepartmentSerializer(dept).data
+        }, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        tags=['Masterdata'],
+        request={'application/json': {'type': 'object', 'properties': {'head_name': {'type': 'string'}, 'designation': {'type': 'string'}, 'head_phone': {'type': 'string'}, 'name_ne': {'type': 'string'}, 'reason': {'type': 'string'}}, 'required': ['reason']}},
+        responses={200: DepartmentSerializer}
+    )
+    @action(detail=True, methods=['post'], url_path='override-contact')
+    def override_contact(self, request, pk=None):
+        """
+        Super Admin direct override for department contact info without OTP verification.
+        Requires justification reason and records immediate audit trail.
+        """
+        dept = self.get_object()
+        reason = request.data.get('reason', '').strip()
+        if not reason:
+            return Response({'error': 'An override reason is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        old_phone = dept.head_phone
+        new_phone = request.data.get('head_phone', dept.head_phone).strip()
+        head_name = request.data.get('head_name', dept.head_name).strip()
+        designation = request.data.get('designation', dept.designation).strip()
+        name_ne = request.data.get('name_ne', dept.name_ne).strip()
+
+        dept.head_phone = new_phone
+        dept.head_name = head_name
+        dept.designation = designation
+        dept.name_ne = name_ne
+        dept.pending_phone = None
+        dept.is_phone_confirmed = True
+        dept.save()
+
+        # Record contact history
+        DepartmentContactHistory.objects.create(
+            department=dept,
+            old_phone=old_phone,
+            new_phone=new_phone,
+            changed_by=request.user,
+            confirmation_code='OVRIDE',
+            status=DepartmentContactHistory.Status.CONFIRMED,
+            confirmed_at=timezone.now()
+        )
+
+        from .models import AuditLog
+        AuditLog.objects.create(
+            action=AuditLog.Action.CONTACT_CHANGE,
+            performed_by=request.user,
+            target_entity="Department",
+            target_id=str(dept.id),
+            details={
+                'department': dept.name,
+                'old_phone': old_phone,
+                'new_phone': new_phone,
+                'reason': reason,
+                'override': True
+            }
+        )
+
+        return Response({
+            'message': "Department contact details updated successfully via Super Admin override.",
+            'department': DepartmentSerializer(dept).data
+        }, status=status.HTTP_200_OK)
+
+    @extend_schema(tags=['Masterdata'], responses={200: OpenApiResponse(description="Temporary password generated.")})
+    @action(detail=True, methods=['post'], url_path='reset-password')
+    def reset_password(self, request, pk=None):
+        """
+        Super Admin resets a department head user's password.
+        Generates strong random temporary password, sets must_change_password=True,
+        and returns the password once.
+        """
+        import secrets
+        from authentication.models import User
+        dept = self.get_object()
+        staff_user = User.objects.filter(department=dept, role=User.Role.DEPT_HEAD).first()
+        if not staff_user:
+            return Response({'error': f'No staff user associated with {dept.name}.'}, status=status.HTTP_404_NOT_FOUND)
+
+        temp_pass = f"Cgms@{secrets.token_urlsafe(12)}#"
+        staff_user.set_password(temp_pass)
+        staff_user.must_change_password = True
+        staff_user.failed_login_attempts = 0
+        staff_user.locked_until = None
+        staff_user.save()
+
+        from .models import AuditLog
+        AuditLog.objects.create(
+            action=AuditLog.Action.PASSWORD_RESET,
+            performed_by=request.user,
+            target_entity="User",
+            target_id=str(staff_user.id),
+            details={'username': staff_user.username, 'department': dept.name, 'admin_reset': True}
+        )
+
+        return Response({
+            'message': f"Temporary password generated for {staff_user.username}. Password change will be required upon next login.",
+            'username': staff_user.username,
+            'temp_password': temp_pass,
+            'temporary_password': temp_pass
+        }, status=status.HTTP_200_OK)
+
+    @extend_schema(tags=['Masterdata'], responses={200: DepartmentSerializer})
+    @action(detail=True, methods=['patch', 'post'], url_path='toggle-active')
+    def toggle_active(self, request, pk=None):
+        """Activates or deactivates a department."""
+        dept = self.get_object()
+        dept.is_active = not dept.is_active
+        dept.save(update_fields=['is_active'])
+
+        from .models import AuditLog
+        AuditLog.objects.create(
+            action=AuditLog.Action.STATUS_CHANGE,
+            performed_by=request.user,
+            target_entity="Department",
+            target_id=str(dept.id),
+            details={'department': dept.name, 'is_active': dept.is_active}
+        )
+
+        return Response({
+            'message': f"Department {'activated' if dept.is_active else 'deactivated'} successfully.",
             'department': DepartmentSerializer(dept).data
         }, status=status.HTTP_200_OK)
 
@@ -185,6 +320,74 @@ class DepartmentViewSet(viewsets.ModelViewSet):
         dept = self.get_object()
         history = dept.contact_history.all().order_by('-timestamp')
         return Response(DepartmentContactHistorySerializer(history, many=True).data)
+
+
+class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
+    """
+    Super Admin view for system-wide audit logs.
+    Captures logins, failed logins, status changes, reassignments, contact changes,
+    password resets, and partner API key actions.
+    """
+    permission_classes = [IsSuperAdminUser]
+    serializer_class = AuditLogSerializer
+    from .models import AuditLog
+    queryset = AuditLog.objects.all().order_by('-timestamp')
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        action_param = self.request.query_params.get('action')
+        if action_param:
+            qs = qs.filter(action=action_param)
+        return qs
+
+
+class PartnerAPIKeyViewSet(viewsets.ModelViewSet):
+    """
+    Super Admin endpoint to list, generate, and revoke Partner API Keys
+    for the Budhanilkantha Municipality App developer.
+    """
+    permission_classes = [IsSuperAdminUser]
+    serializer_class = PartnerAPIKeySerializer
+    from .models import PartnerAPIKey
+    queryset = PartnerAPIKey.objects.all().order_by('-created_at')
+
+    def create(self, request, *args, **kwargs):
+        name = request.data.get('name', '').strip()
+        if not name:
+            return Response({'error': 'A descriptive integration name is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        from .models import PartnerAPIKey, AuditLog
+        key_obj, raw_key = PartnerAPIKey.generate(name=name, created_by=request.user)
+
+        AuditLog.objects.create(
+            action=AuditLog.Action.API_KEY_ACTION,
+            performed_by=request.user,
+            target_entity="PartnerAPIKey",
+            target_id=key_obj.prefix,
+            details={'action': 'create_key', 'name': name}
+        )
+
+        serializer = self.get_serializer(key_obj)
+        data = serializer.data
+        data['raw_key'] = raw_key
+        data['warning'] = 'Store this raw key securely. It will NEVER be shown again!'
+        return Response(data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'], url_path='revoke')
+    def revoke(self, request, pk=None):
+        key_obj = self.get_object()
+        key_obj.is_active = False
+        key_obj.save(update_fields=['is_active'])
+
+        from .models import AuditLog
+        AuditLog.objects.create(
+            action=AuditLog.Action.API_KEY_ACTION,
+            performed_by=request.user,
+            target_entity="PartnerAPIKey",
+            target_id=key_obj.prefix,
+            details={'action': 'revoke_key', 'name': key_obj.name}
+        )
+
+        return Response({'message': f'API key {key_obj.prefix}... revoked successfully.'}, status=status.HTTP_200_OK)
 
 
 class SummaryReportView(views.APIView):

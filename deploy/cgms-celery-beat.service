@@ -1,0 +1,21 @@
+[Unit]
+Description=Celery Beat Periodic Task Scheduler for Budhanilkantha Municipality CGMS
+After=network.target postgresql.service redis-server.service cgms-celery-worker.service
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/cgms/backend
+EnvironmentFile=/var/www/cgms/backend/.env
+ExecStart=/var/www/cgms/.venv/bin/celery \
+    -A cgms_project beat \
+    -l INFO \
+    --schedule=/var/lib/cgms/celerybeat-schedule.db \
+    --logfile=/var/log/cgms/celery_beat.log \
+    --pidfile=/var/run/celery/beat.pid
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

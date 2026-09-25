@@ -1,0 +1,28 @@
+[Unit]
+Description=Celery Worker for Budhanilkantha Municipality CGMS
+After=network.target postgresql.service redis-server.service
+
+[Service]
+Type=forking
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/cgms/backend
+EnvironmentFile=/var/www/cgms/backend/.env
+ExecStart=/var/www/cgms/.venv/bin/celery multi start worker \
+    -A cgms_project \
+    --pidfile=/var/run/celery/%n.pid \
+    --logfile=/var/log/cgms/celery_worker.log \
+    --loglevel=INFO \
+    --concurrency=4
+ExecStop=/var/www/cgms/.venv/bin/celery multi stopwait worker \
+    --pidfile=/var/run/celery/%n.pid
+ExecReload=/var/www/cgms/.venv/bin/celery multi restart worker \
+    -A cgms_project \
+    --pidfile=/var/run/celery/%n.pid \
+    --logfile=/var/log/cgms/celery_worker.log \
+    --loglevel=INFO
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

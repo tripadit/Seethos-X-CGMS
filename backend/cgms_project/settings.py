@@ -20,7 +20,14 @@ if not SECRET_KEY:
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get('DEBUG', 'True').lower() in ('1', 'true', 'yes')
 
-ALLOWED_HOSTS = ['*']
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get('ALLOWED_HOSTS', '*').split(',') if h.strip()]
+
+CSRF_TRUSTED_ORIGINS = [
+    o.strip() for o in os.environ.get(
+        'CSRF_TRUSTED_ORIGINS',
+        'http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174'
+    ).split(',') if o.strip()
+]
 
 # Application definition
 INSTALLED_APPS = [
@@ -123,6 +130,13 @@ MEDIA_ROOT = BASE_DIR / 'media'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
+# Production Security Headers & Cookies
+if not DEBUG:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+
+
 # CORS configuration
 CORS_ALLOW_ALL_ORIGINS = True
 CORS_ALLOW_CREDENTIALS = True
@@ -199,6 +213,12 @@ MOCK_WHATSAPP_SUCCESS = os.environ.get('MOCK_WHATSAPP_SUCCESS', 'true').lower() 
 MOCK_SMS_SUCCESS = os.environ.get('MOCK_SMS_SUCCESS', 'true').lower() in ('1', 'true', 'yes')
 MOCK_EMAIL_SUCCESS = os.environ.get('MOCK_EMAIL_SUCCESS', 'true').lower() in ('1', 'true', 'yes')
 
+# Operational Flags (SMS-Only vs WhatsApp)
+WHATSAPP_ENABLED = os.environ.get('WHATSAPP_ENABLED', 'false').lower() in ('1', 'true', 'yes')
+STAFF_PORTAL_BASE_URL = os.environ.get('STAFF_PORTAL_BASE_URL', 'http://localhost:5174')
+SUPER_ADMIN_PHONE = os.environ.get('SUPER_ADMIN_PHONE', '9705689558')
+SMS_ALLOWLIST = [p.strip() for p in os.environ.get('SMS_ALLOWLIST', '').split(',') if p.strip()]
+
 # Operator and Service Identification (Seethos Inc. operates the service for Budhanilkantha Municipality)
 WHATSAPP_OPERATOR_NAME = os.environ.get('WHATSAPP_OPERATOR_NAME', 'CGMS by Seethos Inc.')
 SERVICE_DESCRIPTION_EN = os.environ.get('SERVICE_DESCRIPTION_EN', 'Budhanilkantha Municipality grievance system')
@@ -216,7 +236,7 @@ WHATSAPP_DEFAULT_TEMPLATE = os.environ.get('WHATSAPP_DEFAULT_TEMPLATE', 'hello_w
 
 # Sparrow SMS API Configuration (Nepal Carrier SMS Gateway & WhatsApp Fallback)
 SPARROW_SMS_TOKEN = os.environ.get('SPARROW_SMS_TOKEN', '')
-SPARROW_SMS_FROM = os.environ.get('SPARROW_SMS_FROM', 'CGMS')
+SPARROW_SMS_FROM = os.environ.get('SPARROW_SMS_FROM', 'TheAlert')
 SPARROW_SMS_API_URL = os.environ.get('SPARROW_SMS_API_URL', 'https://api.sparrowsms.com/v2/sms/')
 SPARROW_SMS_CREDIT_URL = os.environ.get('SPARROW_SMS_CREDIT_URL', 'https://api.sparrowsms.com/v2/credit/')
 SPARROW_SMS_USE_MOCK = os.environ.get('SPARROW_SMS_USE_MOCK', 'true').lower() in ('1', 'true', 'yes')

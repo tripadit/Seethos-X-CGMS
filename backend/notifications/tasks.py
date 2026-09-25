@@ -27,14 +27,17 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
         except Complaint.DoesNotExist:
             complaint = None
 
-    # Step 1: Route OTP messages directly via Sparrow SMS (Nepali telecom gateway)
+    # Route directly via Sparrow SMS if WhatsApp is disabled or if message is an OTP
+    from django.conf import settings
+    whatsapp_enabled = getattr(settings, 'WHATSAPP_ENABLED', False)
+
     is_otp = message_type in [
         'CITIZEN_LOGIN_OTP',
         'DEPT_PHONE_CONFIRM',
         'DEPT_PHONE_CONFIRMATION_OTP'
     ] or 'OTP' in message_type
 
-    if is_otp:
+    if is_otp or not whatsapp_enabled:
         sms_parts_count = calculate_sms_parts(content)
         sms_result = send_sparrow_sms(
             recipient=recipient,
@@ -53,23 +56,26 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
                 fallback_used=False,
                 sms_parts=sms_parts_count
             )
-            logger.info(f"[OTP SMS Dispatched] Log #{log.id} via Sparrow SMS to {recipient} (parts: {sms_parts_count})")
+            logger.info(f"[SMS Dispatched] Log #{log.id} via Sparrow SMS to {recipient} (parts: {sms_parts_count})")
             return {'status': 'SENT', 'channel': 'SMS', 'log_id': log.id, 'sms_parts': sms_parts_count}
         else:
+            log_status = NotificationLog.Status.FAILED
+            if sms_result.get('status') == 'BLOCKED_BY_ALLOWLIST':
+                log_status = 'BLOCKED_BY_ALLOWLIST'
             log = NotificationLog.objects.create(
                 complaint=complaint,
                 recipient=recipient,
                 channel_attempted=NotificationLog.Channel.SMS,
                 message_type=message_type,
                 content=content,
-                status=NotificationLog.Status.FAILED,
+                status=log_status,
                 fallback_used=False,
                 sms_parts=sms_parts_count,
                 error_message=sms_result.get('error', 'Sparrow SMS delivery failed')
             )
-            logger.error(f"[OTP SMS Failed] Log #{log.id} for {recipient}: {sms_result.get('error')}")
+            logger.error(f"[SMS Failed] Log #{log.id} for {recipient}: {sms_result.get('error')}")
             return {
-                'status': 'FAILED',
+                'status': log_status,
                 'channel': 'SMS',
                 'log_id': log.id,
                 'error': sms_result.get('error'),
@@ -330,6 +336,11 @@ def check_whatsapp_health_task():
     - Checks template approval statuses
     - Stores outcome in WhatsAppHealthStatus for Super Admin visibility
     """
+    from django.conf import settings
+    if not getattr(settings, 'WHATSAPP_ENABLED', False):
+        logger.info("[WhatsApp Health Task] WHATSAPP_ENABLED is False. Skipping health check.")
+        return {'status': 'disabled', 'skipped': True, 'reason': 'WHATSAPP_ENABLED is False', 'message': 'WhatsApp integration is paused.'}
+
     from .services.whatsapp_service import check_meta_whatsapp_health
     from .models import WhatsAppHealthStatus
 

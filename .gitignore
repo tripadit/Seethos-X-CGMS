@@ -57,3 +57,8 @@ Thumbs.db
 # Backups
 backups/*.sql
 backups/*.dump
+
+# Sensitive credentials and contacts (never commit)
+backend/masterdata/data/department_contacts_real.csv
+backend/initial_credentials.txt
+initial_credentials.txt

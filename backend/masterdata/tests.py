@@ -1,3 +1,306 @@
-from django.test import TestCase
+import random
+import uuid
+from datetime import timedelta
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+from rest_framework import status
+from django.core.cache import cache
 
-# Create your tests here.
+from authentication.models import User, Citizen, OTPRequest
+from masterdata.models import Department, Category, AuditLog, PartnerAPIKey
+from grievances.models import Complaint, ReassignmentLog
+
+
+class PartnerAPIAuthenticationTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        self.partner_key_obj, self.raw_key = PartnerAPIKey.create_key(
+            name="Budhanilkantha Municipality App Test"
+        )
+        self.dept = Department.objects.create(
+            name="Roads & Infra",
+            name_ne="सडक तथा पूर्वाधार",
+            code="DEPT_ROADS_TEST",
+            head_phone="9705689558"
+        )
+        self.category = Category.objects.create(
+            name="Pothole Repair",
+            name_ne="खाल्डाखुल्डी मर्मत",
+            code="CAT_POTHOLE_TEST",
+            default_department=self.dept,
+            default_sla_hours=48,
+            default_reply_sla_hours=24
+        )
+
+    def test_missing_api_key_returns_401(self):
+        resp = self.client.get("/api/partner/v1/categories/")
+        self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(resp.data["error"]["code"], "AUTHENTICATION_FAILED")
+
+    def test_invalid_api_key_returns_401(self):
+        resp = self.client.get("/api/partner/v1/categories/", HTTP_X_API_KEY="invalid_key_xyz123")
+        self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(resp.data["error"]["code"], "AUTHENTICATION_FAILED")
+
+    def test_inactive_api_key_returns_401(self):
+        self.partner_key_obj.is_active = False
+        self.partner_key_obj.save()
+
+        resp = self.client.get("/api/partner/v1/categories/", HTTP_X_API_KEY=self.raw_key)
+        self.assertEqual(resp.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(resp.data["error"]["code"], "AUTHENTICATION_FAILED")
+
+    def test_valid_api_key_returns_categories(self):
+        resp = self.client.get("/api/partner/v1/categories/", HTTP_X_API_KEY=self.raw_key)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertIn("categories", resp.data)
+        self.assertTrue(len(resp.data["categories"]) >= 1)
+        self.assertEqual(resp.data["categories"][0]["code"], "CAT_POTHOLE_TEST")
+
+
+class PartnerAPIFlowTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        self.partner_key_obj, self.raw_key = PartnerAPIKey.create_key(
+            name="Municipality App Partner"
+        )
+        self.dept = Department.objects.create(
+            name="Waste Management",
+            name_ne="फोहोरमैला व्यवस्थापन",
+            code="DEPT_WASTE_TEST",
+            head_phone="9705689558"
+        )
+        self.category = Category.objects.create(
+            name="Garbage Pile",
+            name_ne="फोहोर थुप्रो",
+            code="CAT_GARBAGE_TEST",
+            default_department=self.dept,
+            default_sla_hours=24,
+            default_reply_sla_hours=12
+        )
+        self.phone = f"98{random.randint(10000000, 99999999)}"
+
+    def test_full_partner_citizen_and_complaint_lifecycle(self):
+        # 1. Partner requests OTP for citizen
+        with override_settings(DEBUG=True):
+            otp_req_resp = self.client.post(
+                "/api/partner/v1/otp/request/",
+                {"phone": self.phone},
+                HTTP_X_API_KEY=self.raw_key,
+                format="json"
+            )
+            self.assertEqual(otp_req_resp.status_code, status.HTTP_200_OK)
+            otp_code = otp_req_resp.data.get("debug_otp")
+
+        # 2. Partner verifies OTP for citizen and receives Bearer JWT
+        verify_resp = self.client.post(
+            "/api/partner/v1/otp/verify/",
+            {
+                "phone": self.phone,
+                "code": otp_code,
+                "full_name": "Partner Citizen Test"
+            },
+            HTTP_X_API_KEY=self.raw_key,
+            format="json"
+        )
+        self.assertEqual(verify_resp.status_code, status.HTTP_200_OK)
+        access_token = verify_resp.data["tokens"]["access"]
+        auth_header = f"Bearer {access_token}"
+
+        # 3. Partner submits complaint on behalf of citizen
+        complaint_payload = {
+            "category_id": self.category.id,
+            "title": "Overflowing public waste bin",
+            "description": "Garbage has not been collected for three days on main street.",
+            "latitude": 27.77,
+            "longitude": 85.37
+        }
+        create_resp = self.client.post(
+            "/api/partner/v1/complaints/",
+            complaint_payload,
+            HTTP_X_API_KEY=self.raw_key,
+            HTTP_AUTHORIZATION=auth_header,
+            format="json"
+        )
+        self.assertEqual(create_resp.status_code, status.HTTP_201_CREATED)
+        token = create_resp.data["token"]
+        self.assertEqual(create_resp.data["department"], "Waste Management")
+
+        # 4. Partner tracks complaint
+        track_resp = self.client.get(
+            f"/api/partner/v1/complaints/{token}/",
+            HTTP_X_API_KEY=self.raw_key,
+            HTTP_AUTHORIZATION=auth_header
+        )
+        self.assertEqual(track_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(track_resp.data["token"], token)
+        self.assertEqual(track_resp.data["status"], "ASSIGNED")
+
+        # 5. Resolve complaint directly in DB to test reopen
+        complaint = Complaint.objects.get(token=token)
+        complaint.status = Complaint.Status.RESOLVED
+        complaint.resolved_at = timezone.now()
+        complaint.resolution_notes = "Waste container emptied and sanitized."
+        complaint.save()
+
+        # 6. Reopen through Partner API
+        reopen_resp = self.client.post(
+            f"/api/partner/v1/complaints/{token}/reopen/",
+            {"reason": "Trash was not properly cleaned up around container."},
+            HTTP_X_API_KEY=self.raw_key,
+            HTTP_AUTHORIZATION=auth_header,
+            format="json"
+        )
+        self.assertEqual(reopen_resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(reopen_resp.data["status"], "UNDER_REVIEW")
+        complaint.refresh_from_db()
+        self.assertEqual(complaint.reopen_count, 1)
+
+
+class SuperAdminPowersTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        self.dept_infra = Department.objects.create(
+            name="Urban Infrastructure",
+            name_ne="शहरी विकास तथा पूर्वाधार",
+            code="DEPT_INFRA",
+            head_name="Sunil Maharjan",
+            designation="Senior Engineer",
+            head_phone="9705689558"
+        )
+        self.dept_police = Department.objects.create(
+            name="Municipal Police",
+            name_ne="नगर प्रहरी",
+            code="DEPT_POLICE",
+            head_name="Raju Shrestha",
+            designation="Police Inspector",
+            head_phone="9705689558"
+        )
+        self.super_admin = User.objects.create_user(
+            username="admin_powers",
+            password="AdminPassword123!",
+            role=User.Role.SUPER_ADMIN,
+            is_staff=True,
+            is_superuser=True
+        )
+        self.dept_head = User.objects.create_user(
+            username="dept_head_user",
+            password="StaffPassword123!",
+            role=User.Role.DEPT_HEAD,
+            department=self.dept_infra,
+            is_staff=True
+        )
+        self.cat = Category.objects.create(
+            name="Sidewalk Encroachment",
+            code="CAT_SIDEWALK",
+            default_department=self.dept_police,
+            default_sla_hours=24,
+            default_reply_sla_hours=12
+        )
+        cit_user = User.objects.create_user(username="cit_powers", role=User.Role.CITIZEN)
+        self.citizen = Citizen.objects.create(user=cit_user, phone="9855555555", full_name="Power Cit")
+
+    def test_super_admin_contact_override_with_audit_log(self):
+        self.client.force_authenticate(user=self.super_admin)
+        override_payload = {
+            "head_name": "Sunil Maharjan Updated",
+            "head_phone": "9851237818",
+            "reason": "Updated to official municipal direct line per chief administrative officer directive."
+        }
+        resp = self.client.post(
+            f"/api/v1/departments/{self.dept_infra.id}/override-contact/",
+            override_payload,
+            format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.dept_infra.refresh_from_db()
+        self.assertEqual(self.dept_infra.head_phone, "9851237818")
+        self.assertEqual(self.dept_infra.head_name, "Sunil Maharjan Updated")
+        self.assertTrue(self.dept_infra.is_phone_confirmed)
+
+        # Verify Audit Log
+        audit = AuditLog.objects.filter(
+            action=AuditLog.Action.CONTACT_CHANGE,
+            target_id=str(self.dept_infra.id)
+        ).first()
+        self.assertIsNotNone(audit)
+        self.assertEqual(audit.performed_by, self.super_admin)
+        self.assertEqual(audit.details["new_phone"], "9851237818")
+
+    def test_contact_override_requires_reason(self):
+        self.client.force_authenticate(user=self.super_admin)
+        resp = self.client.post(
+            f"/api/v1/departments/{self.dept_infra.id}/override-contact/",
+            {"head_phone": "9851237818"},
+            format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("reason is required", resp.data["error"])
+
+    def test_non_super_admin_cannot_override_contact(self):
+        self.client.force_authenticate(user=self.dept_head)
+        resp = self.client.post(
+            f"/api/v1/departments/{self.dept_infra.id}/override-contact/",
+            {"head_phone": "9851237818", "reason": "Self update attempt"},
+            format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_super_admin_reset_department_password(self):
+        self.client.force_authenticate(user=self.super_admin)
+        resp = self.client.post(
+            f"/api/v1/departments/{self.dept_infra.id}/reset-password/",
+            format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertIn("temporary_password", resp.data)
+        temp_pass = resp.data["temporary_password"]
+
+        self.dept_head.refresh_from_db()
+        self.assertTrue(self.dept_head.check_password(temp_pass))
+        self.assertTrue(self.dept_head.must_change_password)
+
+    def test_super_admin_reassigns_complaint_with_fresh_sla(self):
+        self.client.force_authenticate(user=self.super_admin)
+        complaint = Complaint.objects.create(
+            citizen=self.citizen,
+            category=self.cat,
+            department=self.dept_police,
+            title="Obstruction",
+            description="Vendor cart blocking street corner.",
+            status=Complaint.Status.ASSIGNED,
+            resolution_deadline=timezone.now() + timedelta(hours=2)  # nearly expired
+        )
+
+        reassign_payload = {
+            "to_department_id": self.dept_infra.id,
+            "reason": "Requires structural physical barrier removal by Urban Infrastructure team."
+        }
+        resp = self.client.post(
+            f"/api/v1/grievances/{complaint.id}/reassign/",
+            reassign_payload,
+            format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        complaint.refresh_from_db()
+        self.assertEqual(complaint.department, self.dept_infra)
+
+        # Verify fresh SLA window granted
+        # Default SLA hours for cat is 24h
+        expected_min_deadline = timezone.now() + timedelta(hours=23)
+        self.assertGreater(complaint.resolution_deadline, expected_min_deadline)
+
+        # Verify ReassignmentLog and AuditLog
+        reassign_log = ReassignmentLog.objects.filter(complaint=complaint).first()
+        self.assertIsNotNone(reassign_log)
+        self.assertEqual(reassign_log.to_department, self.dept_infra)
+
+        audit = AuditLog.objects.filter(
+            action=AuditLog.Action.REASSIGNMENT,
+            target_id=complaint.token
+        ).first()
+        self.assertIsNotNone(audit)

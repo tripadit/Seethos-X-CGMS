@@ -15,7 +15,13 @@ import {
   FileCheck2,
   AlertTriangle,
   Send,
-  Layers
+  Layers,
+  Key,
+  Copy,
+  Lock,
+  KeyRound,
+  UserCheck,
+  UserX
 } from 'lucide-react';
 
 export default function SuperAdminDashboard({ activeSubTab }) {
@@ -27,6 +33,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
   const [notificationLogs, setNotificationLogs] = useState([]);
   const [smsCreditInfo, setSmsCreditInfo] = useState(null);
   const [whatsappHealth, setWhatsappHealth] = useState(null);
+  const [whatsappEnabled, setWhatsappEnabled] = useState(false);
   const [refreshingHealth, setRefreshingHealth] = useState(false);
   const [loading, setLoading] = useState(false);
   const [wardsArePlaceholder, setWardsArePlaceholder] = useState(false);
@@ -40,12 +47,34 @@ export default function SuperAdminDashboard({ activeSubTab }) {
   const [assignComplaintId, setAssignComplaintId] = useState('');
   const [assigning, setAssigning] = useState(false);
 
+  // Audit Logs State
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+
+  // Partner API Keys State
+  const [partnerKeys, setPartnerKeys] = useState([]);
+  const [partnerLoading, setPartnerLoading] = useState(false);
+  const [newKeyModalOpen, setNewKeyModalOpen] = useState(false);
+  const [newKeyName, setNewKeyName] = useState('');
+  const [createdKeyResult, setCreatedKeyResult] = useState(null);
+  const [creatingKey, setCreatingKey] = useState(false);
+
+  // Department Actions State (Override, Reset Password)
+  const [overrideModalOpen, setOverrideModalOpen] = useState(false);
+  const [overrideDept, setOverrideDept] = useState(null);
+  const [overridePhone, setOverridePhone] = useState('');
+  const [overrideReason, setOverrideReason] = useState('');
+  const [overrideLoading, setOverrideLoading] = useState(false);
+
+  const [tempPasswordModalOpen, setTempPasswordModalOpen] = useState(false);
+  const [tempPasswordInfo, setTempPasswordInfo] = useState(null);
+
   const fetchWhatsAppHealth = async () => {
     try {
       const res = await apiClient.get('/notifications/whatsapp/health/');
       setWhatsappHealth(res.data);
     } catch (err) {
-      console.error('Failed to load WhatsApp health:', err);
+      console.error('WhatsApp health check unavailable:', err);
     }
   };
 
@@ -63,21 +92,28 @@ export default function SuperAdminDashboard({ activeSubTab }) {
   };
 
   useEffect(() => {
-    fetchWhatsAppHealth();
+    fetchNotificationLogs();
     apiClient.get('/config-status/')
       .then(res => {
-        if (res.data && res.data.wards_are_placeholder) {
-          setWardsArePlaceholder(true);
+        if (res.data) {
+          if (res.data.wards_are_placeholder) {
+            setWardsArePlaceholder(true);
+          }
+          if (res.data.whatsapp_enabled) {
+            setWhatsappEnabled(true);
+            fetchWhatsAppHealth();
+          }
         }
       })
       .catch(() => {});
   }, []);
 
-
-
   // Filters for Complaints
   const [statusFilter, setStatusFilter] = useState('');
   const [deptFilter, setDeptFilter] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
+  const [needsAssignmentFilter, setNeedsAssignmentFilter] = useState('');
+  const [overdueFilter, setOverdueFilter] = useState('');
   const [wardFilter, setWardFilter] = useState('');
   const [manualReviewFilter, setManualReviewFilter] = useState('');
   const [breachedFilter, setBreachedFilter] = useState('');
@@ -120,6 +156,9 @@ export default function SuperAdminDashboard({ activeSubTab }) {
           params: {
             status: statusFilter,
             department: deptFilter,
+            category: categoryFilter,
+            needs_assignment: needsAssignmentFilter,
+            overdue: overdueFilter,
             ward: wardFilter,
             manual_review: manualReviewFilter,
             breached: breachedFilter,
@@ -145,7 +184,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
     try {
       const [logsRes, creditRes] = await Promise.all([
         apiClient.get('/notifications/logs/'),
-        apiClient.get('/notifications/sms/credits/').catch(err => ({ data: { credits_available: null, mock: true } }))
+        apiClient.get('/notifications/sms/credits/').catch(err => ({ data: { credits_available: null, mock: true, display_text: 'Mock mode' } }))
       ]);
       setNotificationLogs(logsRes.data.results || logsRes.data);
       if (creditRes && creditRes.data) {
@@ -153,6 +192,102 @@ export default function SuperAdminDashboard({ activeSubTab }) {
       }
     } catch (e) {
       console.error('Failed to load notification logs or SMS credits:', e);
+    }
+  };
+
+  const fetchAuditLogs = async () => {
+    setAuditLoading(true);
+    try {
+      const res = await apiClient.get('/audit-logs/');
+      setAuditLogs(res.data.results || res.data);
+    } catch (e) {
+      console.error('Failed to fetch audit logs:', e);
+    } finally {
+      setAuditLoading(false);
+    }
+  };
+
+  const fetchPartnerKeys = async () => {
+    setPartnerLoading(true);
+    try {
+      const res = await apiClient.get('/partner-keys/');
+      setPartnerKeys(res.data.results || res.data);
+    } catch (e) {
+      console.error('Failed to fetch partner keys:', e);
+    } finally {
+      setPartnerLoading(false);
+    }
+  };
+
+  const handleCreatePartnerKey = async (e) => {
+    e.preventDefault();
+    if (!newKeyName.trim()) return;
+    setCreatingKey(true);
+    try {
+      const res = await apiClient.post('/partner-keys/', { name: newKeyName.trim() });
+      setCreatedKeyResult(res.data);
+      setNewKeyName('');
+      fetchPartnerKeys();
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to create partner API key.');
+    } finally {
+      setCreatingKey(false);
+    }
+  };
+
+  const handleRevokePartnerKey = async (keyId) => {
+    if (!confirm('Are you sure you want to revoke and delete this Partner API Key? All mobile app calls using this key will immediately fail.')) return;
+    try {
+      await apiClient.delete(`/partner-keys/${keyId}/`);
+      alert('Partner API Key revoked.');
+      fetchPartnerKeys();
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to revoke API key.');
+    }
+  };
+
+  const handleToggleDepartmentActive = async (dept) => {
+    const actionText = dept.is_active ? 'deactivate' : 'activate';
+    if (!confirm(`Are you sure you want to ${actionText} ${dept.name}?`)) return;
+    try {
+      await apiClient.post(`/departments/${dept.id}/toggle_active/`);
+      alert(`Department successfully ${dept.is_active ? 'deactivated' : 'activated'}.`);
+      fetchAllData();
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to toggle department status.');
+    }
+  };
+
+  const handleResetDepartmentPassword = async (dept) => {
+    if (!confirm(`Reset password for ${dept.name} department head? This will invalidate their current password.`)) return;
+    try {
+      const res = await apiClient.post(`/departments/${dept.id}/reset_password/`);
+      setTempPasswordInfo(res.data);
+      setTempPasswordModalOpen(true);
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to reset password.');
+    }
+  };
+
+  const handleOverrideContactSubmit = async (e) => {
+    e.preventDefault();
+    if (!overrideDept || !overridePhone.trim() || !overrideReason.trim()) return;
+    setOverrideLoading(true);
+    try {
+      await apiClient.post(`/departments/${overrideDept.id}/override_contact/`, {
+        phone: overridePhone.trim(),
+        reason: overrideReason.trim(),
+      });
+      alert(`Contact phone for ${overrideDept.name} updated successfully.`);
+      setOverrideModalOpen(false);
+      setOverrideDept(null);
+      setOverridePhone('');
+      setOverrideReason('');
+      fetchAllData();
+    } catch (err) {
+      alert(err.response?.data?.error || 'Failed to override contact phone.');
+    } finally {
+      setOverrideLoading(false);
     }
   };
 
@@ -197,10 +332,17 @@ export default function SuperAdminDashboard({ activeSubTab }) {
     } else if (activeSubTab === 'unmatched') {
       fetchUnmatchedReplies();
       fetchAllData();
+    } else if (activeSubTab === 'audit_logs') {
+      fetchAuditLogs();
+    } else if (activeSubTab === 'partner_keys') {
+      fetchPartnerKeys();
     } else {
       fetchAllData();
     }
-  }, [activeSubTab, statusFilter, deptFilter, wardFilter, manualReviewFilter, breachedFilter, unmatchedStatusFilter]);
+  }, [
+    activeSubTab, statusFilter, deptFilter, categoryFilter, needsAssignmentFilter, overdueFilter,
+    wardFilter, manualReviewFilter, breachedFilter, unmatchedStatusFilter
+  ]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -329,8 +471,26 @@ export default function SuperAdminDashboard({ activeSubTab }) {
         </div>
       )}
 
-      {/* WhatsApp Health Alerts Banner */}
-      {whatsappHealth && (!whatsappHealth.is_token_valid || (whatsappHealth.alerts && whatsappHealth.alerts.length > 0)) && (
+      {/* Sparrow SMS Low Balance Alert Banner (< 500 credits) */}
+      {smsCreditInfo && !smsCreditInfo.mock && typeof smsCreditInfo.credits_available === 'number' && smsCreditInfo.credits_available < 500 && (
+        <div className="mb-6 p-4 bg-amber-50 border border-amber-300 rounded-lg flex items-start space-x-3 text-amber-900 shadow-xs">
+          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <div className="flex-1">
+            <div className="font-bold text-sm text-amber-950 flex items-center justify-between">
+              <span>Sparrow SMS Gateway Alert: Low Credit Balance</span>
+              <span className="text-[10px] uppercase font-mono px-2 py-0.5 bg-amber-200 text-amber-900 rounded font-bold">
+                Credits: {smsCreditInfo.credits_available}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-amber-800">
+              Sparrow SMS credit balance is below 500 credits. Please recharge your SMS balance immediately to ensure citizen OTPs, status updates, and department SMS alerts continue uninterrupted.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* WhatsApp Health Alerts Banner (only active when WhatsApp is enabled) */}
+      {whatsappEnabled && whatsappHealth && (!whatsappHealth.is_token_valid || (whatsappHealth.alerts && whatsappHealth.alerts.length > 0)) && (
         <div className="mb-6 p-4 bg-red-50 border border-red-300 rounded-lg flex items-start space-x-3 text-red-900 shadow-xs">
           <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
           <div className="flex-1">
@@ -361,7 +521,6 @@ export default function SuperAdminDashboard({ activeSubTab }) {
           </button>
         </div>
       )}
-
 
       {/* Tab 1: All Grievances */}
       {activeSubTab === 'complaints' && (
@@ -406,7 +565,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
               </button>
             </form>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-xs">
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
@@ -433,6 +592,35 @@ export default function SuperAdminDashboard({ activeSubTab }) {
               </select>
 
               <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="p-1.5 border border-slate-300 rounded bg-white"
+              >
+                <option value="">All Categories</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </select>
+
+              <select
+                value={needsAssignmentFilter}
+                onChange={(e) => setNeedsAssignmentFilter(e.target.value)}
+                className="p-1.5 border border-slate-300 rounded bg-white"
+              >
+                <option value="">All Assignments</option>
+                <option value="true">Needs Assignment (Unassigned)</option>
+              </select>
+
+              <select
+                value={overdueFilter}
+                onChange={(e) => setOverdueFilter(e.target.value)}
+                className="p-1.5 border border-slate-300 rounded bg-white"
+              >
+                <option value="">All Deadlines</option>
+                <option value="true">Overdue / SLA Breached</option>
+              </select>
+
+              <select
                 value={wardFilter}
                 onChange={(e) => setWardFilter(e.target.value)}
                 className="p-1.5 border border-slate-300 rounded bg-white"
@@ -451,15 +639,6 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                 <option value="">Review Flag (Any)</option>
                 <option value="true">Manual Review Required</option>
                 <option value="false">Standard Auto-Routed</option>
-              </select>
-
-              <select
-                value={breachedFilter}
-                onChange={(e) => setBreachedFilter(e.target.value)}
-                className="p-1.5 border border-slate-300 rounded bg-white"
-              >
-                <option value="">SLA Status (Any)</option>
-                <option value="true">Breached Overdue Only</option>
               </select>
             </div>
           </div>
@@ -570,35 +749,42 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                   <th className="py-3 px-4">Department Name</th>
                   <th className="py-3 px-4">Code</th>
                   <th className="py-3 px-4">Department Head</th>
-                  <th className="py-3 px-4">Confirmed Contact Number</th>
-                  <th className="py-3 px-4">Pending Number</th>
+                  <th className="py-3 px-4">Confirmed Phone</th>
+                  <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {departments.map((d) => (
                   <tr key={d.id} className="hover:bg-slate-50">
-                    <td className="py-3 px-4 font-semibold text-slate-900">{d.name}</td>
+                    <td className="py-3 px-4">
+                      <div className="font-semibold text-slate-900">{d.name}</div>
+                      {d.name_ne && <div className="text-[11px] text-slate-500 font-serif-civic">{d.name_ne}</div>}
+                    </td>
                     <td className="py-3 px-4 font-mono text-slate-500">{d.code}</td>
-                    <td className="py-3 px-4">{d.head_name || 'N/A'}</td>
+                    <td className="py-3 px-4">
+                      <div className="font-medium text-slate-800">{d.head_name || 'N/A'}</div>
+                      {d.designation && <div className="text-[11px] text-slate-500">{d.designation}</div>}
+                    </td>
                     <td className="py-3 px-4 font-mono">
                       {d.head_phone ? (
                         <span className="text-emerald-800 font-bold">{d.head_phone}</span>
                       ) : (
                         <span className="text-slate-400">None</span>
                       )}
-                    </td>
-                    <td className="py-3 px-4 font-mono">
-                      {d.pending_phone ? (
-                        <span className="bg-amber-100 text-amber-900 px-2 py-0.5 rounded font-bold">
-                          {d.pending_phone} (Awaiting OTP)
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">—</span>
+                      {d.pending_phone && (
+                        <div className="text-[10px] text-amber-700 font-medium">Pending: {d.pending_phone}</div>
                       )}
                     </td>
                     <td className="py-3 px-4">
-                      <div className="flex items-center space-x-2">
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                        d.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
+                      }`}>
+                        {d.is_active ? 'Active' : 'Inactive'}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="flex items-center space-x-1.5 flex-wrap gap-y-1">
                         <button
                           onClick={() => {
                             setSelectedDept(d);
@@ -606,16 +792,48 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                             setPhoneStep('request');
                             setPhoneChangeModalOpen(true);
                           }}
-                          className="px-2.5 py-1 bg-[#14273E] text-white rounded text-[11px] font-medium hover:bg-[#0E1E31] transition-colors"
+                          title="Change phone number using OTP verification"
+                          className="px-2 py-1 bg-[#14273E] text-white rounded text-[11px] font-medium hover:bg-[#0E1E31] transition-colors"
                         >
-                          Change Number
+                          OTP Edit
+                        </button>
+                        <button
+                          onClick={() => {
+                            setOverrideDept(d);
+                            setOverridePhone(d.head_phone || '');
+                            setOverrideReason('');
+                            setOverrideModalOpen(true);
+                          }}
+                          title="Super Admin direct phone override (logged to AuditLog)"
+                          className="px-2 py-1 bg-amber-700 text-white rounded text-[11px] font-medium hover:bg-amber-800 transition-colors"
+                        >
+                          Override
+                        </button>
+                        <button
+                          onClick={() => handleResetDepartmentPassword(d)}
+                          title="Reset department head login password (generates one-time temp password)"
+                          className="px-2 py-1 bg-indigo-700 text-white rounded text-[11px] font-medium hover:bg-indigo-800 transition-colors"
+                        >
+                          Reset Pwd
+                        </button>
+                        <button
+                          onClick={() => handleToggleDepartmentActive(d)}
+                          title="Toggle active status"
+                          className={`px-2 py-1 rounded text-[11px] font-medium transition-colors ${
+                            d.is_active
+                              ? 'bg-red-50 border border-red-300 text-red-700 hover:bg-red-100'
+                              : 'bg-emerald-50 border border-emerald-300 text-emerald-700 hover:bg-emerald-100'
+                          }`}
+                        >
+                          {d.is_active ? 'Deactivate' : 'Activate'}
                         </button>
                         <button
                           onClick={() => handleViewHistory(d)}
-                          className="px-2.5 py-1 bg-white border border-slate-300 text-slate-700 rounded text-[11px] font-medium hover:bg-slate-100 transition-colors flex items-center space-x-1"
+                          title="View phone number change audit trail"
+                          className="px-2 py-1 bg-white border border-slate-300 text-slate-700 rounded text-[11px] font-medium hover:bg-slate-100 transition-colors flex items-center space-x-1"
                         >
                           <History className="w-3 h-3 text-slate-500" />
-                          <span>Audit Trail</span>
+                          <span>History</span>
                         </button>
                       </div>
                     </td>
@@ -711,7 +929,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
               </p>
             </div>
             <div className="flex items-center space-x-3 flex-wrap gap-y-2">
-              {whatsappHealth && (
+              {whatsappEnabled && whatsappHealth && (
                 <div className="flex items-center space-x-2 px-3 py-1.5 bg-emerald-50 border border-emerald-200 rounded text-xs font-semibold text-emerald-900 shadow-xs">
                   <span>WhatsApp API:</span>
                   <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
@@ -733,7 +951,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                 <div className="flex items-center space-x-2 px-3 py-1.5 bg-amber-50 border border-amber-200 rounded text-xs font-semibold text-amber-900 shadow-xs">
                   <span>Sparrow SMS Credits:</span>
                   <span className="font-mono font-bold text-amber-950">
-                    {smsCreditInfo.credits_available !== undefined ? smsCreditInfo.credits_available : 'N/A'}
+                    {smsCreditInfo.mock ? (smsCreditInfo.display_text || 'Mock mode') : (smsCreditInfo.credits_available !== undefined ? smsCreditInfo.credits_available : 'N/A')}
                   </span>
                   {smsCreditInfo.mock && (
                     <span className="px-1.5 py-0.5 bg-amber-200 text-amber-800 text-[10px] rounded uppercase font-mono font-bold">
@@ -742,14 +960,16 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                   )}
                 </div>
               )}
-              <button
-                onClick={handleRefreshHealth}
-                disabled={refreshingHealth}
-                className="flex items-center space-x-1.5 px-3 py-1.5 bg-white border border-emerald-300 rounded text-xs font-semibold text-emerald-800 hover:bg-emerald-50 transition-colors"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>{refreshingHealth ? 'Checking...' : 'Check WhatsApp'}</span>
-              </button>
+              {whatsappEnabled && (
+                <button
+                  onClick={handleRefreshHealth}
+                  disabled={refreshingHealth}
+                  className="flex items-center space-x-1.5 px-3 py-1.5 bg-white border border-emerald-300 rounded text-xs font-semibold text-emerald-800 hover:bg-emerald-50 transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{refreshingHealth ? 'Checking...' : 'Check WhatsApp'}</span>
+                </button>
+              )}
               <button
                 onClick={fetchNotificationLogs}
                 className="flex items-center space-x-1.5 px-3 py-1.5 bg-white border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
@@ -921,6 +1141,175 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                         ) : (
                           <span className="text-slate-400 text-[11px]">Completed</span>
                         )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 6: System Audit Logs */}
+      {activeSubTab === 'audit_logs' && (
+        <div className="space-y-6">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-4 border-b border-slate-200">
+            <div>
+              <h2 className="text-2xl font-serif-civic font-bold text-[#14273E]">
+                System Audit Trail & Security Logs
+              </h2>
+              <p className="text-xs text-slate-500">
+                Immutable record of administrative logins, status transitions, staff phone overrides, password resets, and API key events.
+              </p>
+            </div>
+            <button
+              onClick={fetchAuditLogs}
+              className="flex items-center space-x-1.5 px-3 py-1.5 bg-white border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Refresh Logs</span>
+            </button>
+          </div>
+
+          <div className="bg-white rounded-lg border border-[#D5D0C7] shadow-xs overflow-hidden">
+            {auditLoading ? (
+              <div className="p-8 text-center text-xs text-slate-500">Loading system audit trail...</div>
+            ) : auditLogs.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">No audit log entries recorded yet.</div>
+            ) : (
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
+                    <th className="py-3 px-4">Timestamp</th>
+                    <th className="py-3 px-4">Action</th>
+                    <th className="py-3 px-4">Performed By</th>
+                    <th className="py-3 px-4">Target Entity</th>
+                    <th className="py-3 px-4">IP Address</th>
+                    <th className="py-3 px-4">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {auditLogs.map((log) => (
+                    <tr key={log.id} className="hover:bg-slate-50">
+                      <td className="py-3 px-4 font-mono text-slate-600 text-[11px]">
+                        {log.timestamp?.slice(0, 19).replace('T', ' ')}
+                      </td>
+                      <td className="py-3 px-4">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          log.action === 'FAILED_LOGIN' ? 'bg-red-100 text-red-800' :
+                          log.action === 'PASSWORD_RESET' ? 'bg-purple-100 text-purple-800' :
+                          log.action === 'REASSIGNMENT' ? 'bg-blue-100 text-blue-800' :
+                          log.action === 'CONTACT_CHANGE' ? 'bg-amber-100 text-amber-800' :
+                          log.action === 'API_KEY_ACTION' ? 'bg-indigo-100 text-indigo-800' :
+                          'bg-slate-100 text-slate-800'
+                        }`}>
+                          {log.action}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 font-medium text-slate-800">
+                        {log.performed_by_name || log.performed_by_username || 'System / Anonymous'}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-slate-700">
+                        {log.target_entity} {log.target_id && `(#${log.target_id})`}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-slate-500 text-[11px]">
+                        {log.ip_address || '—'}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-slate-600 text-[11px] max-w-xs truncate">
+                        {JSON.stringify(log.details)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 7: Partner API Keys */}
+      {activeSubTab === 'partner_keys' && (
+        <div className="space-y-6">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-4 border-b border-slate-200">
+            <div>
+              <h2 className="text-2xl font-serif-civic font-bold text-[#14273E]">
+                Partner API Key Management
+              </h2>
+              <p className="text-xs text-slate-500">
+                Generate and manage API keys for external partners such as the official Budhanilkantha Municipality Mobile App.
+              </p>
+            </div>
+            <div className="flex items-center space-x-2">
+              <button
+                onClick={() => {
+                  setNewKeyName('');
+                  setCreatedKeyResult(null);
+                  setNewKeyModalOpen(true);
+                }}
+                className="flex items-center space-x-1.5 px-3 py-1.5 bg-[#14273E] text-white rounded text-xs font-semibold hover:bg-[#0E1E31] transition-colors"
+              >
+                <Key className="w-3.5 h-3.5" />
+                <span>Generate Partner Key</span>
+              </button>
+              <button
+                onClick={fetchPartnerKeys}
+                className="flex items-center space-x-1.5 px-3 py-1.5 bg-white border border-slate-300 rounded text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Refresh</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-lg border border-[#D5D0C7] shadow-xs overflow-hidden">
+            {partnerLoading ? (
+              <div className="p-8 text-center text-xs text-slate-500">Loading partner keys...</div>
+            ) : partnerKeys.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500">
+                No active partner API keys exist. Click "Generate Partner Key" to authorize an external mobile client.
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
+                    <th className="py-3 px-4">Client Name</th>
+                    <th className="py-3 px-4">Key Prefix</th>
+                    <th className="py-3 px-4">Created By</th>
+                    <th className="py-3 px-4">Created At</th>
+                    <th className="py-3 px-4">Last Used</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {partnerKeys.map((k) => (
+                    <tr key={k.id} className="hover:bg-slate-50">
+                      <td className="py-3 px-4 font-semibold text-slate-900">{k.name}</td>
+                      <td className="py-3 px-4 font-mono font-bold text-slate-700">
+                        {k.prefix}••••••••••••
+                      </td>
+                      <td className="py-3 px-4 text-slate-600">{k.created_by_username || 'Admin'}</td>
+                      <td className="py-3 px-4 font-mono text-slate-500 text-[11px]">
+                        {k.created_at?.slice(0, 10)}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-slate-500 text-[11px]">
+                        {k.last_used_at ? k.last_used_at.slice(0, 19).replace('T', ' ') : 'Never'}
+                      </td>
+                      <td className="py-3 px-4">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          k.is_active ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'
+                        }`}>
+                          {k.is_active ? 'Active' : 'Inactive'}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4">
+                        <button
+                          onClick={() => handleRevokePartnerKey(k.id)}
+                          className="px-2 py-1 bg-red-50 border border-red-300 text-red-700 rounded text-[11px] font-medium hover:bg-red-100 transition-colors"
+                        >
+                          Revoke Key
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -1321,6 +1710,235 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Super Admin Direct Phone Override Modal */}
+      {overrideModalOpen && overrideDept && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden">
+            <div className="bg-amber-800 text-white px-6 py-4 flex items-center justify-between">
+              <div>
+                <span className="text-[10px] text-amber-200 uppercase tracking-wider font-mono">Super Admin Override</span>
+                <h3 className="text-base font-serif-civic font-bold">Direct Phone Number Override</h3>
+              </div>
+              <button onClick={() => setOverrideModalOpen(false)} className="text-amber-200 hover:text-white p-1">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleOverrideContactSubmit} className="p-6 space-y-4 text-xs">
+              <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded leading-relaxed">
+                <strong>Attention:</strong> This bypasses OTP verification and directly reassigns the department's notification dispatch number. Every override is permanently logged to the immutable <strong>AuditLog</strong> with your administrator credentials and stated reason.
+              </div>
+
+              <div>
+                <span className="text-slate-500 block">Department:</span>
+                <div className="font-bold text-slate-900 text-sm">{overrideDept.name}</div>
+                <div className="text-slate-500 font-mono">Current Phone: {overrideDept.head_phone || 'None'}</div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  New Phone Number <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="tel"
+                  value={overridePhone}
+                  onChange={(e) => setOverridePhone(e.target.value)}
+                  placeholder="e.g. 9851237818"
+                  className="w-full px-3 py-2 border border-slate-300 rounded font-mono text-sm focus:ring-1 focus:ring-amber-800 outline-hidden"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                  Reason for Override <span className="text-red-500">*</span>
+                </label>
+                <textarea
+                  value={overrideReason}
+                  onChange={(e) => setOverrideReason(e.target.value)}
+                  rows={3}
+                  placeholder="State the administrative justification for overriding phone without OTP (e.g. Emergency staff replacement authorized by CAO)..."
+                  className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-amber-800 outline-hidden"
+                  required
+                />
+              </div>
+
+              <div className="pt-2 flex space-x-2">
+                <button
+                  type="button"
+                  onClick={() => setOverrideModalOpen(false)}
+                  className="w-1/3 py-2 px-3 bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold rounded transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={overrideLoading}
+                  className="w-2/3 py-2 px-4 bg-amber-800 hover:bg-amber-900 text-white font-semibold rounded shadow-sm transition-colors disabled:opacity-50"
+                >
+                  {overrideLoading ? 'Applying...' : 'Confirm Admin Override'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Temporary Password Display Modal */}
+      {tempPasswordModalOpen && tempPasswordInfo && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden">
+            <div className="bg-indigo-900 text-white px-6 py-4 flex items-center justify-between">
+              <div>
+                <span className="text-[10px] text-indigo-300 uppercase tracking-wider font-mono">Credentials Reset</span>
+                <h3 className="text-base font-serif-civic font-bold">Temporary Staff Password</h3>
+              </div>
+              <button onClick={() => setTempPasswordModalOpen(false)} className="text-indigo-300 hover:text-white p-1">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 text-xs">
+              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-900 rounded leading-relaxed">
+                <strong>CRITICAL NOTICE:</strong> This temporary password will <strong>NEVER be shown again</strong>. Share it securely with the department head. They will be required to change it upon first login.
+              </div>
+
+              <div className="space-y-2 bg-slate-50 p-4 rounded border border-slate-200">
+                <div>
+                  <span className="text-slate-500 font-semibold block">Username:</span>
+                  <span className="font-mono text-sm font-bold text-slate-900">{tempPasswordInfo.username}</span>
+                </div>
+                <div>
+                  <span className="text-slate-500 font-semibold block">Temporary Password:</span>
+                  <div className="flex items-center justify-between mt-1 bg-white p-2.5 rounded border border-slate-300">
+                    <span className="font-mono text-sm font-bold text-indigo-900 tracking-wider">
+                      {tempPasswordInfo.temporary_password}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(tempPasswordInfo.temporary_password);
+                        alert('Temporary password copied to clipboard!');
+                      }}
+                      className="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded text-[11px] font-semibold flex items-center space-x-1"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>Copy</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setTempPasswordModalOpen(false)}
+                className="w-full py-2.5 px-4 bg-indigo-900 hover:bg-indigo-950 text-white font-semibold rounded shadow-sm transition-colors"
+              >
+                I Have Securely Copied This Password
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Generate Partner Key Modal */}
+      {newKeyModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden">
+            <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between">
+              <div>
+                <span className="text-[10px] text-slate-400 uppercase tracking-wider font-mono">External Integration</span>
+                <h3 className="text-base font-serif-civic font-bold">Generate Partner API Key</h3>
+              </div>
+              <button onClick={() => setNewKeyModalOpen(false)} className="text-slate-400 hover:text-white p-1">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {createdKeyResult ? (
+              <div className="p-6 space-y-4 text-xs">
+                <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded leading-relaxed">
+                  <strong>CRITICAL:</strong> Copy your API key now. For security purposes, it will <strong>NEVER be displayed again</strong>.
+                </div>
+
+                <div className="bg-slate-50 p-4 rounded border border-slate-200 space-y-2">
+                  <div>
+                    <span className="text-slate-500 font-semibold block">Client Name:</span>
+                    <span className="font-bold text-slate-900">{createdKeyResult.name}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 font-semibold block">API Key:</span>
+                    <div className="flex items-center justify-between mt-1 bg-white p-2.5 rounded border border-slate-300">
+                      <span className="font-mono text-xs font-bold text-emerald-900 break-all select-all">
+                        {createdKeyResult.api_key}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(createdKeyResult.api_key);
+                          alert('Partner API Key copied to clipboard!');
+                        }}
+                        className="ml-2 px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded text-[11px] font-semibold flex items-center space-x-1 shrink-0"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreatedKeyResult(null);
+                    setNewKeyModalOpen(false);
+                  }}
+                  className="w-full py-2.5 px-4 bg-[#14273E] hover:bg-[#0E1E31] text-white font-semibold rounded shadow-sm transition-colors"
+                >
+                  Done
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleCreatePartnerKey} className="p-6 space-y-4 text-xs">
+                <div>
+                  <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
+                    Client / Application Name <span className="text-red-500">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={newKeyName}
+                    onChange={(e) => setNewKeyName(e.target.value)}
+                    placeholder="e.g. Budhanilkantha Municipality Citizen App (iOS/Android)"
+                    className="w-full px-3 py-2 border border-slate-300 rounded text-xs focus:ring-1 focus:ring-[#14273E] outline-hidden"
+                    required
+                  />
+                  <p className="mt-1 text-slate-500 text-[11px]">
+                    This key grants access to <code>/api/partner/v1/</code> endpoints with a rate limit of 60 req/min.
+                  </p>
+                </div>
+
+                <div className="pt-2 flex space-x-2">
+                  <button
+                    type="button"
+                    onClick={() => setNewKeyModalOpen(false)}
+                    className="w-1/3 py-2 px-3 bg-slate-200 hover:bg-slate-300 text-slate-700 font-semibold rounded transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={creatingKey}
+                    className="w-2/3 py-2 px-4 bg-[#14273E] hover:bg-[#0E1E31] text-white font-semibold rounded shadow-sm transition-colors disabled:opacity-50"
+                  >
+                    {creatingKey ? 'Generating...' : 'Generate API Key'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

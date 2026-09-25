@@ -5,6 +5,8 @@ from .views import (
     ConfigStatusView,
     CategoryViewSet,
     DepartmentViewSet,
+    AuditLogViewSet,
+    PartnerAPIKeyViewSet,
     SummaryReportView,
     ExportPDFReportView,
     ExportExcelReportView
@@ -13,6 +15,8 @@ from .views import (
 router = DefaultRouter()
 router.register(r'categories', CategoryViewSet, basename='category')
 router.register(r'departments', DepartmentViewSet, basename='department')
+router.register(r'audit-logs', AuditLogViewSet, basename='audit-log')
+router.register(r'partner-keys', PartnerAPIKeyViewSet, basename='partner-key')
 
 urlpatterns = [
     path('config-status/', ConfigStatusView.as_view(), name='config-status'),

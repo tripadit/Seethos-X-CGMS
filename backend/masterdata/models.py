@@ -17,8 +17,10 @@ class Ward(models.Model):
 
 class Department(models.Model):
     name = models.CharField(max_length=150, unique=True)
+    name_ne = models.CharField(max_length=150, blank=True)
     code = models.CharField(max_length=50, unique=True, db_index=True)
     head_name = models.CharField(max_length=150, blank=True)
+    designation = models.CharField(max_length=150, blank=True)
     head_phone = models.CharField(max_length=20, blank=True)
     is_active = models.BooleanField(default=True)
     
@@ -33,7 +35,7 @@ class Department(models.Model):
         ordering = ['name']
 
     def __str__(self):
-        return self.name
+        return f"{self.name} ({self.name_ne})" if self.name_ne else self.name
 
     @property
     def effective_phone(self):
@@ -86,6 +88,7 @@ class Category(models.Model):
         CRITICAL = 'CRITICAL', 'Critical'
 
     name = models.CharField(max_length=100, unique=True)
+    name_ne = models.CharField(max_length=150, blank=True)
     code = models.CharField(max_length=50, unique=True, db_index=True)
     description = models.TextField(blank=True)
     default_department = models.ForeignKey(
@@ -117,4 +120,94 @@ class Category(models.Model):
         ordering = ['name']
 
     def __str__(self):
-        return self.name
+        return f"{self.name} / {self.name_ne}" if self.name_ne else self.name
+
+
+class AuditLog(models.Model):
+    class Action(models.TextChoices):
+        LOGIN = 'LOGIN', 'User Login'
+        FAILED_LOGIN = 'FAILED_LOGIN', 'Failed Login'
+        STATUS_CHANGE = 'STATUS_CHANGE', 'Complaint Status Change'
+        REASSIGNMENT = 'REASSIGNMENT', 'Complaint Reassignment'
+        CONTACT_CHANGE = 'CONTACT_CHANGE', 'Department Contact Change'
+        PASSWORD_RESET = 'PASSWORD_RESET', 'Password Reset'
+        API_KEY_ACTION = 'API_KEY_ACTION', 'Partner API Key Action'
+
+    action = models.CharField(max_length=50, choices=Action.choices, db_index=True)
+    performed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='audit_actions'
+    )
+    target_entity = models.CharField(max_length=100, blank=True)
+    target_id = models.CharField(max_length=100, blank=True)
+    details = models.JSONField(default=dict, blank=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-timestamp']
+        verbose_name_plural = 'Audit Logs'
+
+    def __str__(self):
+        return f"[{self.timestamp.strftime('%Y-%m-%d %H:%M')}] {self.action} by {self.performed_by}: {self.target_entity} #{self.target_id}"
+
+
+class PartnerAPIKey(models.Model):
+    name = models.CharField(max_length=150)
+    prefix = models.CharField(max_length=16, db_index=True)
+    hashed_key = models.CharField(max_length=64, unique=True, db_index=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_api_keys'
+    )
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = 'Partner API Key'
+        verbose_name_plural = 'Partner API Keys'
+
+    def __str__(self):
+        return f"{self.name} ({self.prefix}...)"
+
+    @classmethod
+    def generate(cls, name: str, created_by=None) -> tuple['PartnerAPIKey', str]:
+        import secrets
+        import hashlib
+        # Format: cgms_live_ + 32 hex chars
+        random_part = secrets.token_hex(16)
+        raw_key = f"cgms_live_{random_part}"
+        prefix = raw_key[:14] # "cgms_live_" + 4 chars
+        hashed_key = hashlib.sha256(raw_key.encode('utf-8')).hexdigest()
+        instance = cls.objects.create(
+            name=name,
+            prefix=prefix,
+            hashed_key=hashed_key,
+            created_by=created_by,
+            is_active=True
+        )
+        return instance, raw_key
+
+    create_key = generate
+
+    @classmethod
+    def verify(cls, raw_key: str) -> 'PartnerAPIKey | None':
+        import hashlib
+        from django.utils import timezone
+        if not raw_key or not isinstance(raw_key, str):
+            return None
+        hashed = hashlib.sha256(raw_key.strip().encode('utf-8')).hexdigest()
+        key_obj = cls.objects.filter(hashed_key=hashed, is_active=True).first()
+        if key_obj:
+            key_obj.last_used_at = timezone.now()
+            key_obj.save(update_fields=['last_used_at'])
+            return key_obj
+        return None

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import apiClient from '../api';
 import { useI18n } from '../i18n';
 import { X, Phone, KeyRound, AlertCircle, CheckCircle } from 'lucide-react';
@@ -13,6 +13,17 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [debugOtp, setDebugOtp] = useState('');
+  const [whatsappEnabled, setWhatsappEnabled] = useState(false);
+
+  useEffect(() => {
+    apiClient.get('/config-status/')
+      .then(res => {
+        if (res.data && res.data.whatsapp_enabled) {
+          setWhatsappEnabled(true);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   if (!isOpen) return null;
 
@@ -98,11 +109,13 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
             {t('auth_desc')}
           </p>
 
-          {/* Operator Notice */}
-          <div className="mb-4 p-2.5 bg-emerald-50/80 border border-emerald-200 rounded flex items-center space-x-2 text-xs text-emerald-900 font-medium">
-            <span className="shrink-0 w-2 h-2 rounded-full bg-emerald-600"></span>
-            <span>{t('operator_notice')}</span>
-          </div>
+          {/* Operator Notice (only when WhatsApp is enabled) */}
+          {whatsappEnabled && (
+            <div className="mb-4 p-2.5 bg-emerald-50/80 border border-emerald-200 rounded flex items-center space-x-2 text-xs text-emerald-900 font-medium">
+              <span className="shrink-0 w-2 h-2 rounded-full bg-emerald-600"></span>
+              <span>{t('operator_notice')}</span>
+            </div>
+          )}
 
           {error && (
             <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 text-xs rounded flex items-start space-x-2">

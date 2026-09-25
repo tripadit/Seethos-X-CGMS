@@ -11,20 +11,24 @@ def production_safety_check(app_configs, force=False, **kwargs):
     errors = []
     if getattr(settings, 'DEBUG', True) is False:
         active_mocks = []
-        if getattr(settings, 'WHATSAPP_USE_MOCK', False):
+        whatsapp_enabled = getattr(settings, 'WHATSAPP_ENABLED', False)
+
+        if whatsapp_enabled and getattr(settings, 'WHATSAPP_USE_MOCK', False):
             active_mocks.append('WHATSAPP_USE_MOCK')
         if getattr(settings, 'SPARROW_SMS_USE_MOCK', False):
             active_mocks.append('SPARROW_SMS_USE_MOCK')
 
         missing_creds = []
-        if not getattr(settings, 'WHATSAPP_ACCESS_TOKEN', '').strip():
-            missing_creds.append('WHATSAPP_ACCESS_TOKEN')
-        if not getattr(settings, 'WHATSAPP_PHONE_NUMBER_ID', '').strip():
-            missing_creds.append('WHATSAPP_PHONE_NUMBER_ID')
-        if not getattr(settings, 'WHATSAPP_BUSINESS_ACCOUNT_ID', '').strip():
-            missing_creds.append('WHATSAPP_BUSINESS_ACCOUNT_ID')
-        if not getattr(settings, 'WHATSAPP_APP_SECRET', '').strip():
-            missing_creds.append('WHATSAPP_APP_SECRET')
+        if whatsapp_enabled:
+            if not getattr(settings, 'WHATSAPP_ACCESS_TOKEN', '').strip():
+                missing_creds.append('WHATSAPP_ACCESS_TOKEN')
+            if not getattr(settings, 'WHATSAPP_PHONE_NUMBER_ID', '').strip():
+                missing_creds.append('WHATSAPP_PHONE_NUMBER_ID')
+            if not getattr(settings, 'WHATSAPP_BUSINESS_ACCOUNT_ID', '').strip():
+                missing_creds.append('WHATSAPP_BUSINESS_ACCOUNT_ID')
+            if not getattr(settings, 'WHATSAPP_APP_SECRET', '').strip():
+                missing_creds.append('WHATSAPP_APP_SECRET')
+
         if not getattr(settings, 'SPARROW_SMS_TOKEN', '').strip():
             missing_creds.append('SPARROW_SMS_TOKEN')
         if not getattr(settings, 'SPARROW_SMS_FROM', '').strip():

@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import Ward, Department, DepartmentContactHistory, Category
+from .models import Ward, Department, DepartmentContactHistory, Category, AuditLog, PartnerAPIKey
 
 class WardSerializer(serializers.ModelSerializer):
     # GeoJSON representation or bounds
@@ -22,7 +22,7 @@ class DepartmentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Department
         fields = [
-            'id', 'name', 'code', 'head_name', 'head_phone', 'effective_phone',
+            'id', 'name', 'name_ne', 'code', 'head_name', 'designation', 'head_phone', 'effective_phone',
             'pending_phone', 'is_active', 'is_phone_confirmed', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'code', 'is_phone_confirmed', 'pending_phone', 'created_at', 'updated_at']
@@ -46,7 +46,33 @@ class CategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Category
         fields = [
-            'id', 'name', 'code', 'description', 'default_department',
+            'id', 'name', 'name_ne', 'code', 'description', 'default_department',
             'department_name', 'default_priority', 'default_sla_hours',
             'default_reply_sla_hours', 'is_active', 'created_at'
         ]
+
+
+class AuditLogSerializer(serializers.ModelSerializer):
+    performed_by_name = serializers.CharField(source='performed_by.get_full_name', read_only=True)
+    performed_by_username = serializers.CharField(source='performed_by.username', read_only=True)
+
+    class Meta:
+        model = AuditLog
+        fields = [
+            'id', 'action', 'performed_by', 'performed_by_name', 'performed_by_username',
+            'target_entity', 'target_id', 'details', 'ip_address', 'timestamp'
+        ]
+        read_only_fields = fields
+
+
+class PartnerAPIKeySerializer(serializers.ModelSerializer):
+    created_by_username = serializers.CharField(source='created_by.username', read_only=True)
+
+    class Meta:
+        model = PartnerAPIKey
+        fields = [
+            'id', 'name', 'prefix', 'is_active', 'created_at', 'last_used_at',
+            'created_by', 'created_by_username'
+        ]
+        read_only_fields = ['id', 'prefix', 'created_at', 'last_used_at', 'created_by', 'created_by_username']
+

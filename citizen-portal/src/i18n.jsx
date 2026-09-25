@@ -22,8 +22,8 @@ export const translations = {
     full_name_placeholder: "e.g. Ram Bahadur Shrestha",
     verify_otp_btn: "Verify & Enter",
     operator_notice: "You'll receive WhatsApp updates from CGMS by Seethos Inc.",
-    consent_checkbox: "I agree to receive updates about my complaints on WhatsApp and SMS.",
-    consent_required_error: "You must agree to receive updates on WhatsApp and SMS to continue.",
+    consent_checkbox: "I agree to receive updates about my complaints by SMS.",
+    consent_required_error: "You must agree to receive updates by SMS to continue.",
     
     // Submit form
     form_heading: "Submit a Grievance",
@@ -84,7 +84,7 @@ export const translations = {
     full_name_placeholder: "उदा: राम बहादुर श्रेष्ठ",
     verify_otp_btn: "प्रमाणित गर्नुहोस्",
     operator_notice: "तपाईंले CGMS by Seethos Inc. बाट WhatsApp अपडेटहरू प्राप्त गर्नुहुनेछ।",
-    consent_checkbox: "म मेरो गुनासो सम्बन्धी जानकारी WhatsApp र SMS मार्फत प्राप्त गर्न सहमत छु।",
+    consent_checkbox: "म मेरो गुनासो सम्बन्धी अपडेटहरू एसएमएस (SMS) मार्फत प्राप्त गर्न सहमत छु।",
     consent_required_error: "गुनासो सम्बन्धी अपडेटहरू प्राप्त गर्न सहमति जनाउनु अनिवार्य छ।",
 
     // Submit form

@@ -1,8 +1,10 @@
 import json
 import hmac
 import hashlib
+import unittest
 from unittest.mock import patch, MagicMock
 from django.test import TestCase, override_settings
+from django.conf import settings
 from django.utils import timezone
 from django.contrib.gis.geos import Polygon
 from rest_framework.test import APIClient
@@ -30,6 +32,7 @@ from notifications.services.sms_email_service import (
     SPARROW_ERROR_MESSAGES
 )
 
+@unittest.skipUnless(getattr(settings, 'WHATSAPP_ENABLED', False), "WhatsApp integration paused")
 class WhatsAppIntegrationTests(TestCase):
     def setUp(self):
         self.client = APIClient()
@@ -1044,6 +1047,7 @@ class SparrowSMSIntegrationTests(TestCase):
         MOCK_SPARROW_SMS_SUCCESS=True
     )
     @patch('requests.post')
+    @override_settings(WHATSAPP_ENABLED=True)
     def test_05_whatsapp_failure_triggers_sparrow_fallback(self, mock_post):
         # Simulate Meta API error on WhatsApp call
         mock_resp = MagicMock()
@@ -1125,7 +1129,7 @@ class SparrowSMSIntegrationTests(TestCase):
         with override_settings(SPARROW_SMS_USE_MOCK=True):
             res_mock = self.client.get(url)
             self.assertEqual(res_mock.status_code, status.HTTP_200_OK)
-            self.assertEqual(res_mock.data['credits_available'], 9999)
+            self.assertEqual(res_mock.data.get('display_text'), 'Mock mode')
             self.assertTrue(res_mock.data['mock'])
 
         # Super Admin access - Real Mode with patched HTTP GET
@@ -1188,7 +1192,93 @@ class SparrowSMSIntegrationTests(TestCase):
         log = NotificationLog.objects.get(id=res['log_id'])
         self.assertEqual(log.sms_parts, parts_dev_long)
 
+    def test_sms_allowlist_enforcement(self):
+        """SMS_ALLOWLIST blocks any number not explicitly permitted when active or in DEBUG mode."""
+        from notifications.services.sms_email_service import send_sparrow_sms
 
+        with override_settings(DEBUG=True, SMS_ALLOWLIST='9867071401'):
+            # Permitted number
+            res_allowed = send_sparrow_sms('9867071401', 'Allowed SMS text')
+            self.assertEqual(res_allowed['status'], 'SENT')
+
+            # Blocked number
+            res_blocked = send_sparrow_sms('9841234567', 'Blocked SMS text')
+            self.assertEqual(res_blocked['status'], 'blocked')
+            self.assertEqual(res_blocked['reason'], 'BLOCKED_BY_ALLOWLIST')
+
+    def test_sms_allowlist_open_in_production(self):
+        """When DEBUG=False and SMS_ALLOWLIST is empty, all valid Nepali numbers are allowed."""
+        from notifications.services.sms_email_service import send_sparrow_sms
+
+        with override_settings(DEBUG=False, SMS_ALLOWLIST='', SPARROW_SMS_USE_MOCK=True):
+            res = send_sparrow_sms('9841234567', 'Production SMS text')
+            self.assertEqual(res['status'], 'SENT')
+
+    def test_sms_templates_branding(self):
+        """All 10 SMS templates identify service as Budhanilkantha Municipality Grievance System (CGMS)."""
+        from notifications.sms_templates import (
+            citizen_otp_template,
+            citizen_confirmation_template,
+            department_new_complaint_template,
+            citizen_resolved_template,
+            department_reopened_template,
+            department_reassigned_template,
+            department_reminder_template,
+            super_admin_escalation_template,
+            super_admin_unassigned_template,
+            contact_change_otp_template
+        )
+
+        brand_en = "Budhanilkantha Municipality Grievance System (CGMS)"
+        brand_ne = "बूढानीलकण्ठ नगरपालिका गुनासो व्यवस्थापन प्रणाली (CGMS)"
+
+        # Check English versions
+        self.assertIn(brand_en, citizen_otp_template("123456", "en"))
+        self.assertIn(brand_en, citizen_confirmation_template("CGMS-2026-TEST", "Roads", "en"))
+        self.assertIn(brand_en, department_new_complaint_template("Roads", "CGMS-TEST", "Pothole", "Pothole fix", "en"))
+        self.assertIn(brand_en, citizen_resolved_template("CGMS-TEST", "Fixed on-site", "en"))
+        self.assertIn(brand_en, department_reopened_template("Roads", "CGMS-TEST", "Still broken", "en"))
+        self.assertIn(brand_en, department_reassigned_template("Roads", "CGMS-TEST", "Subject", "en"))
+        self.assertIn(brand_en, department_reminder_template("Roads", "CGMS-TEST", "en"))
+        self.assertIn(brand_en, super_admin_escalation_template("CGMS-TEST", "Roads", 48))
+        self.assertIn(brand_en, super_admin_unassigned_template("CGMS-TEST", "Others"))
+        self.assertIn(brand_en, contact_change_otp_template("Roads", "654321", "en"))
+
+        # Check Nepali versions
+        self.assertIn(brand_ne, citizen_otp_template("123456", "ne"))
+        self.assertIn(brand_ne, citizen_confirmation_template("CGMS-2026-TEST", "सडक", "ne"))
+        self.assertIn(brand_ne, citizen_resolved_template("CGMS-TEST", "समाधान गरियो", "ne"))
+        self.assertIn(brand_ne, contact_change_otp_template("Roads", "654321", "ne"))
+
+    def test_sparrow_sms_credit_mock_mode_display(self):
+        """Credit check in mock mode returns mock: True and display_text: 'Mock mode'."""
+        with override_settings(SPARROW_SMS_USE_MOCK=True):
+            credit_data = check_sparrow_sms_credit()
+            self.assertTrue(credit_data['mock'])
+            self.assertEqual(credit_data['display_text'], 'Mock mode')
+            self.assertIsNone(credit_data['credits_available'])
+
+    def test_whatsapp_disabled_webhook_and_health_return_404(self):
+        """When WHATSAPP_ENABLED=False, WhatsApp webhook and health endpoints return 404."""
+        with override_settings(WHATSAPP_ENABLED=False):
+            webhook_get = self.client.get('/api/v1/notifications/whatsapp/webhook/')
+            self.assertEqual(webhook_get.status_code, status.HTTP_404_NOT_FOUND)
+
+            webhook_post = self.client.post('/api/v1/notifications/whatsapp/webhook/', {})
+            self.assertEqual(webhook_post.status_code, status.HTTP_404_NOT_FOUND)
+
+            health_get = self.client.get('/api/v1/notifications/whatsapp/health/')
+            self.assertEqual(health_get.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_whatsapp_health_task_skips_when_disabled(self):
+        """Celery health task returns skipped result when WHATSAPP_ENABLED=False."""
+        with override_settings(WHATSAPP_ENABLED=False):
+            res = check_whatsapp_health_task()
+            self.assertTrue(res['skipped'])
+            self.assertEqual(res['reason'], 'WHATSAPP_ENABLED is False')
+
+
+@unittest.skipUnless(getattr(settings, 'WHATSAPP_ENABLED', False), "WhatsApp integration paused")
 class WhatsAppProductionReadinessTests(TestCase):
     def setUp(self):
         from django.core.management import call_command

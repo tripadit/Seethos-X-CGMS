@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.utils import timezone
 from rest_framework import status, views, permissions
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -66,8 +67,9 @@ class CitizenRequestOTPView(views.APIView):
 
         otp = OTPRequest.generate_otp(phone=phone, purpose=OTPRequest.Purpose.CITIZEN_AUTH)
         
-        # Async notification dispatch via Celery
-        msg = f"Your CGMS verification code is: {otp.code}. Valid for 10 minutes."
+        # Async notification dispatch via Celery using SMS template
+        from notifications.sms_templates import citizen_otp_template
+        msg = citizen_otp_template(otp=otp.code, language='en')
         send_notification_task.delay(
             recipient=phone,
             message_type='CITIZEN_LOGIN_OTP',
@@ -78,7 +80,7 @@ class CitizenRequestOTPView(views.APIView):
             'message': 'Verification code sent to your phone via SMS.',
             'phone': phone,
         }
-        if settings.DEBUG:
+        if getattr(settings, 'DEBUG', False) is True:
             resp_data['debug_otp'] = otp.code
 
         return Response(resp_data, status=status.HTTP_200_OK)
@@ -89,6 +91,7 @@ class CitizenVerifyOTPView(views.APIView):
     Step 2 of Citizen Auth:
     Citizen submits the 6-digit code received. On verification, a JWT session is issued.
     Rate limited by phone number (configurable via OTP_VERIFY_RATE_LIMIT).
+    Enforces maximum of 5 failed attempts per OTP before invalidating.
     """
     permission_classes = [permissions.AllowAny]
 
@@ -127,9 +130,29 @@ class CitizenVerifyOTPView(views.APIView):
             is_verified=False
         ).order_by('-created_at').first()
 
-        if not latest_otp or not latest_otp.is_valid(code):
+        if not latest_otp or latest_otp.expires_at < timezone.now():
             return Response(
                 {'error': 'Invalid or expired verification code. Please request a new OTP.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if latest_otp.attempts >= 5:
+            latest_otp.delete()
+            return Response(
+                {'error': 'Maximum verification attempts (5) exceeded. This OTP is invalid. Please request a new OTP.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if not latest_otp.is_valid(code):
+            remaining = max(0, 5 - latest_otp.attempts)
+            if remaining == 0:
+                latest_otp.delete()
+                return Response(
+                    {'error': 'Maximum verification attempts (5) exceeded. This OTP is now invalid. Please request a new OTP.'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            return Response(
+                {'error': f'Invalid verification code. {remaining} attempt(s) remaining.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -149,7 +172,6 @@ class CitizenVerifyOTPView(views.APIView):
 
         whatsapp_consent = serializer.validated_data.get('whatsapp_consent', True)
         preferred_language = serializer.validated_data.get('preferred_language', 'en')
-        from django.utils import timezone
         now = timezone.now()
 
         citizen, created = Citizen.objects.get_or_create(
@@ -231,8 +253,53 @@ class StaffLoginView(views.APIView):
                 'refresh': str(refresh),
                 'access': str(refresh.access_token),
             },
+            'must_change_password': getattr(user, 'must_change_password', False),
             'user': UserSerializer(user).data
         }, status=status.HTTP_200_OK)
+
+
+class StaffChangePasswordView(views.APIView):
+    """
+    Staff / Super Admin password change endpoint.
+    Clears must_change_password flag and records audit log.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        old_password = request.data.get('old_password')
+        new_password = request.data.get('new_password')
+
+        if not old_password or not new_password:
+            return Response(
+                {'error': 'Both old_password and new_password are required.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        if not user.check_password(old_password):
+            return Response(
+                {'error': 'Current password is incorrect.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        if len(new_password) < 8:
+            return Response(
+                {'error': 'New password must be at least 8 characters long.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        user.set_password(new_password)
+        user.must_change_password = False
+        user.save()
+
+        from masterdata.models import AuditLog
+        AuditLog.objects.create(
+            action=AuditLog.Action.PASSWORD_RESET,
+            performed_by=user,
+            target_entity="User",
+            target_id=str(user.id),
+            details={"username": user.username, "self_service": True}
+        )
+
+        return Response({'message': 'Password changed successfully.'}, status=status.HTTP_200_OK)
 
 
 class CurrentUserView(views.APIView):
