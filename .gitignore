@@ -55,8 +55,9 @@ dist-ssr/
 Thumbs.db
 
 # Backups
-backups/*.sql
-backups/*.dump
+backups/
+*.sql
+*.dump
 
 # Sensitive credentials and contacts (never commit)
 backend/masterdata/data/department_contacts_real.csv

@@ -260,3 +260,31 @@ sudo logrotate -d /etc/logrotate.d/cgms
    `/var/www/cgms/backend/initial_credentials.txt` (chmod 600).
 2. The 20 municipal department contacts initially share the placeholder phone `9705689558`.
 3. Consult the reference file `backend/masterdata/data/department_contacts_real.csv` to update each department to their official telephone via the **Super Admin Portal -> Departments & Contacts** page using the **Override** button.
+
+---
+
+## 12. Go-Live Smoke Test
+
+Perform this end-to-end manual verification on the live production environment to validate SMS delivery and routing:
+
+1. **Citizen Portal Login**:
+   - Open the Citizen Portal in a browser.
+   - Request a login OTP using a real mobile number.
+   - Confirm receipt of **SMS #1** (Citizen OTP verification code) on your phone.
+   - Enter the 6-digit OTP to complete authentication.
+
+2. **File a Grievance**:
+   - Submit a test complaint under a specific department (e.g., Ward 1, Infrastructure & Roads).
+   - Confirm receipt of **SMS #2** (Citizen Grievance Submission Confirmation with tracking token `CGMS-YYYY-XXXXXX`).
+
+3. **Department Head Alert**:
+   - Confirm the assigned Department Head receives **SMS #3** (New Grievance Assignment Alert with token, ward, and citizen details).
+
+4. **Department Resolution**:
+   - Log in to the Staff Dashboard as that department head using credentials from `backend/initial_credentials.txt`.
+   - Open the grievance, input a resolution note (meeting minimum character requirement), and mark the grievance as **RESOLVED**.
+   - Confirm the citizen receives **SMS #4** (Resolution Notification containing the resolution note and public tracking URL).
+
+5. **Verify Sparrow SMS Balance**:
+   - Log in to the Super Admin portal (`/staff/`) and navigate to the SMS / Notifications dashboard, or check your Sparrow SMS web portal.
+   - Verify that all 4 SMS dispatches are logged as `SENT` in the Notification Logs and that your Sparrow SMS credit balance has decreased by the expected amount.
