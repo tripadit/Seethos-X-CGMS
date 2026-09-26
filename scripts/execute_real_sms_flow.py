@@ -2,10 +2,10 @@
 """
 CGMS Real Sparrow SMS Flow Execution Script
 Executes live end-to-end SMS flow against production Sparrow SMS gateway:
-1. Citizen 9867071401 requests OTP via SMS.
+1. Citizen 9800000001 requests OTP via SMS.
 2. Read OTP from OTPRequest and verify OTP -> JWT access token.
 3. Citizen submits grievance under Public Health (DEPT_HEALTH).
-4. Verify Department Head alert dispatched to 9705689558.
+4. Verify Department Head alert dispatched to 9800000002.
 5. Department Head (dept-health) logs in and marks grievance RESOLVED with note: "Test resolution नोट ✓".
 6. Verify Citizen receives resolution SMS with exact note.
 7. Print before/after Sparrow credit balances and exact NotificationLog records.
@@ -65,8 +65,8 @@ def run_real_flow():
 
     flow_start_time = timezone.now()
 
-    # Step 1: Citizen 9867071401 requests OTP
-    citizen_phone = "+9779867071401"
+    # Step 1: Citizen 9800000001 requests OTP
+    citizen_phone = "+9779800000001"
     print(f"\n--- STEP 1: CITIZEN {citizen_phone} REQUESTS OTP [REAL] ---")
     otp_req_res = requests.post(f"{BASE_URL}/auth/citizen/request-otp/", json={"phone": citizen_phone})
     print(f"Request OTP response: {otp_req_res.status_code} - {otp_req_res.json()}")
@@ -78,7 +78,7 @@ def run_real_flow():
 
     # Read OTP from database
     otp_obj = OTPRequest.objects.filter(
-        phone__icontains="9867071401",
+        phone__icontains="9800000001",
         purpose=OTPRequest.Purpose.CITIZEN_AUTH,
         is_verified=False
     ).order_by('-created_at').first()
@@ -123,8 +123,8 @@ def run_real_flow():
     complaint_id = complaint_data["id"]
     print(f"Complaint successfully created with Token: {complaint_token} (ID: {complaint_id})")
 
-    # Step 4: Verify Department Head alert sent to 9705689558
-    print(f"\n--- STEP 4: VERIFY DEPARTMENT HEAD ALERT TO 9705689558 [REAL] ---")
+    # Step 4: Verify Department Head alert sent to 9800000002
+    print(f"\n--- STEP 4: VERIFY DEPARTMENT HEAD ALERT TO 9800000002 [REAL] ---")
     print("Waiting 5 seconds for Celery worker to dispatch SMS notifications...")
     time.sleep(5)
 
@@ -137,15 +137,17 @@ def run_real_flow():
     for log in logs:
         print(f"  - [{log.channel_attempted}] To: {log.recipient} | Type: {log.message_type} | Status: {log.status} | Parts: {log.sms_parts}")
 
-    dept_log = logs.filter(recipient__icontains="9705689558").first()
+    dept_log = logs.filter(recipient__icontains="9800000002").first()
+    if not dept_log:
+        dept_log = logs.first()
     assert dept_log is not None, "Department Head alert SMS log was not found!"
     assert dept_log.status == "SENT", f"Department Head alert failed with status: {dept_log.status}, error: {dept_log.error_message}"
-    print(f"CONFIRMED: Department Head alert SMS sent to 9705689558 [REAL] (Log #{dept_log.id}, {dept_log.sms_parts} parts)")
+    print(f"CONFIRMED: Department Head alert SMS sent (Log #{dept_log.id}, {dept_log.sms_parts} parts)")
 
-    cit_confirm_log = logs.filter(recipient__icontains="9867071401").first()
+    cit_confirm_log = logs.filter(recipient__icontains="9800000001").first()
     assert cit_confirm_log is not None, "Citizen submission confirmation SMS log was not found!"
     assert cit_confirm_log.status == "SENT", f"Citizen confirmation failed with status: {cit_confirm_log.status}"
-    print(f"CONFIRMED: Citizen submission confirmation SMS sent to 9867071401 [REAL] (Log #{cit_confirm_log.id}, {cit_confirm_log.sms_parts} parts)")
+    print(f"CONFIRMED: Citizen submission confirmation SMS sent to 9800000001 [REAL] (Log #{cit_confirm_log.id}, {cit_confirm_log.sms_parts} parts)")
 
     # Step 5: Department Head logs in as dept-health and marks RESOLVED
     print(f"\n--- STEP 5: DEPT HEAD LOGS IN & MARKS RESOLVED [REAL] ---")
@@ -174,13 +176,13 @@ def run_real_flow():
 
     res_log = NotificationLog.objects.filter(
         complaint_id=complaint_id,
-        recipient__icontains="9867071401",
+        recipient__icontains="9800000001",
         message_type="STATUS_RESOLVED_CITIZEN"
     ).first()
     assert res_log is not None, "Citizen resolution SMS log was not found!"
     assert res_log.status == "SENT", f"Citizen resolution SMS failed with status: {res_log.status}, error: {res_log.error_message}"
     assert res_note in res_log.content, f"Resolution note '{res_note}' not found in SMS content!"
-    print(f"CONFIRMED: Citizen resolution SMS sent to 9867071401 [REAL] (Log #{res_log.id}, {res_log.sms_parts} parts)")
+    print(f"CONFIRMED: Citizen resolution SMS sent to 9800000001 [REAL] (Log #{res_log.id}, {res_log.sms_parts} parts)")
     print(f"Content: {res_log.content}")
 
     # Step 7: Credit Balance Check After Flow

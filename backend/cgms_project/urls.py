@@ -7,9 +7,13 @@ from drf_spectacular.views import (
     SpectacularSwaggerView,
     SpectacularRedocView
 )
+from cgms_project.views import config_status_view
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+
+    # Runtime configuration status for E2E and health checks
+    path('api/v1/config-status/', config_status_view, name='config-status'),
 
     # Versioned REST API v1
     path('api/v1/auth/', include('authentication.urls')),

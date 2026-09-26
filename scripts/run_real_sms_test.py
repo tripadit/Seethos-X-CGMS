@@ -30,8 +30,8 @@ if not any(pattern in db_name.lower() for pattern in dev_db_patterns) or any(pro
     sys.exit(1)
 
 def run_real_sms_verification():
-    target_phone = "9867071401"
-    print(f"\n{'='*70}\n[REAL SMS CHECK] Initiating Real Sparrow SMS Gateway Check for {target_phone}\n{'='*70}")
+    target_phone = "9800000001"
+    print(f"\n{'='*70}\n[SMS CHECK] Initiating Sparrow SMS Gateway Check for {target_phone}\n{'='*70}")
 
     # Detect current public IP
     public_ip = "Unknown"
@@ -119,7 +119,7 @@ def run_real_sms_verification():
         print(f"HTTP 403 / Error 1001: 'Invalid IP Address'. Originating IP ({public_ip})")
         print("must be added to the IP Whitelist in the Sparrow SMS web portal.")
     elif res1.get('success'):
-        print("[REAL RESULT] ALL 4 REAL SMS DISPATCHES SUCCESSFULLY DELIVERED TO 9867071401!")
+        print(f"[RESULT] ALL 4 SMS DISPATCHES DELIVERED TO {target_phone}!")
     print("="*70 + "\n")
 
     return {

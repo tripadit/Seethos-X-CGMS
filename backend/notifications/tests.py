@@ -56,7 +56,7 @@ class WhatsAppIntegrationTests(TestCase):
             name='Department of Infrastructure & Roads',
             code='DEPT_ROADS',
             head_name='Er. Rajesh Koirala',
-            head_phone='+9779841111111',
+            head_phone='+9779800000010',
             is_active=True,
             is_phone_confirmed=True
         )
@@ -67,7 +67,7 @@ class WhatsAppIntegrationTests(TestCase):
             role=User.Role.DEPT_HEAD,
             department=self.dept,
             is_staff=True,
-            phone='+9779841111111'
+            phone='+9779800000010'
         )
 
         # Seed Citizen
@@ -75,11 +75,11 @@ class WhatsAppIntegrationTests(TestCase):
             username='citizen_test',
             password='TestPassword123!',
             role=User.Role.CITIZEN,
-            phone='+9779812345678'
+            phone='+9779800000001'
         )
         self.citizen = Citizen.objects.create(
             user=self.citizen_user,
-            phone='+9779812345678',
+            phone='+9779800000001',
             full_name='Ram Bahadur Shrestha'
         )
 
@@ -113,11 +113,11 @@ class WhatsAppIntegrationTests(TestCase):
     # -------------------------------------------------------------
     def test_01_phone_number_normalization(self):
         # International with plus
-        self.assertEqual(normalize_phone_number('+9779812345678'), '9779812345678')
+        self.assertEqual(normalize_phone_number('+9779800000001'), '9779800000001')
         # Local 10-digit Nepal mobile without prefix
-        self.assertEqual(normalize_phone_number('9812345678'), '9779812345678')
+        self.assertEqual(normalize_phone_number('9800000001'), '9779800000001')
         # Formatted with spaces and dashes
-        self.assertEqual(normalize_phone_number('+977 98-1234-5678'), '9779812345678')
+        self.assertEqual(normalize_phone_number('+977 98-0000-0001'), '9779800000001')
 
     # -------------------------------------------------------------
     # 2. Template payload builders & definition schemas
@@ -125,13 +125,13 @@ class WhatsAppIntegrationTests(TestCase):
     def test_02_template_payload_builders(self):
         # Sandbox hello_world template
         with override_settings(WHATSAPP_DEFAULT_TEMPLATE='hello_world'):
-            payload_sandbox = build_template_payload('9779812345678', 'CITIZEN_REGISTRATION', 'Test', self.complaint)
+            payload_sandbox = build_template_payload('9779800000001', 'CITIZEN_REGISTRATION', 'Test', self.complaint)
             self.assertEqual(payload_sandbox['template']['name'], 'hello_world')
-            self.assertEqual(payload_sandbox['to'], '9779812345678')
+            self.assertEqual(payload_sandbox['to'], '9779800000001')
 
         # Production custom template
         with override_settings(WHATSAPP_DEFAULT_TEMPLATE='custom'):
-            payload_custom = build_template_payload('9779812345678', 'CITIZEN_REGISTRATION', 'Test', self.complaint)
+            payload_custom = build_template_payload('9779800000001', 'CITIZEN_REGISTRATION', 'Test', self.complaint)
             self.assertEqual(payload_custom['template']['name'], 'cgms_citizen_confirmation')
             components = payload_custom['template']['components']
             self.assertEqual(components[0]['parameters'][0]['text'], 'Ram Bahadur Shrestha')
@@ -162,13 +162,13 @@ class WhatsAppIntegrationTests(TestCase):
         mock_resp.status_code = 200
         mock_resp.json.return_value = {
             'messaging_product': 'whatsapp',
-            'contacts': [{'input': '9779812345678', 'wa_id': '9779812345678'}],
+            'contacts': [{'input': '9779800000001', 'wa_id': '9779800000001'}],
             'messages': [{'id': 'wamid.HBgLTEST12345'}]
         }
         mock_post.return_value = mock_resp
 
         res = send_whatsapp_message(
-            recipient='+9779812345678',
+            recipient='+9779800000001',
             message_type='CITIZEN_REGISTRATION',
             content='Test message',
             complaint=self.complaint
@@ -207,7 +207,7 @@ class WhatsAppIntegrationTests(TestCase):
 
         # Call the asynchronous task directly
         result = send_notification_task(
-            recipient='+9779800000000',
+            recipient='+9779800000020',
             message_type='CITIZEN_REGISTRATION',
             content='Testing fallback upon WhatsApp error.',
             complaint_id=self.complaint.id
@@ -276,7 +276,7 @@ class WhatsAppIntegrationTests(TestCase):
         url = '/api/v1/notifications/whatsapp/webhook/'
         self.assertIsNone(self.complaint.dept_replied_at)
 
-        # Payload matching Dept Head phone: '+9779841111111'
+        # Payload matching Dept Head phone: '+9779800000010'
         payload = {
             "object": "whatsapp_business_account",
             "entry": [
@@ -286,10 +286,10 @@ class WhatsAppIntegrationTests(TestCase):
                         {
                             "value": {
                                 "messaging_product": "whatsapp",
-                                "contacts": [{"wa_id": "9779841111111", "profile": {"name": "Rajesh"}}],
+                                "contacts": [{"wa_id": "9779800000010", "profile": {"name": "Rajesh"}}],
                                 "messages": [
                                     {
-                                        "from": "9779841111111",
+                                        "from": "9779800000010",
                                         "id": "wamid.INBOUND999",
                                         "timestamp": "1727083200",
                                         "text": {"body": "Road crew deployed. Culvert excavation complete."},
@@ -337,7 +337,7 @@ class WhatsAppIntegrationTests(TestCase):
                             "value": {
                                 "messages": [
                                     {
-                                        "from": "9779899999999",
+                                        "from": "9779800000099",
                                         "text": {"body": "Spam or wrong number"},
                                         "type": "text"
                                     }
@@ -396,7 +396,7 @@ class WhatsAppIntegrationTests(TestCase):
                                 "messaging_product": "whatsapp",
                                 "messages": [
                                     {
-                                        "from": "9779841111111",
+                                        "from": "9779800000010",
                                         "id": "wamid.INBOUND_REPLY_1",
                                         "timestamp": "1727083300",
                                         "text": {"body": "Work scheduled for tomorrow morning by Ward 1 crew."},
@@ -440,7 +440,7 @@ class WhatsAppIntegrationTests(TestCase):
                                 "messaging_product": "whatsapp",
                                 "messages": [
                                     {
-                                        "from": "9779841111111",
+                                        "from": "9779800000010",
                                         "id": "wamid.INBOUND_REPLY_2",
                                         "timestamp": "1727083400",
                                         "text": {"body": "Patchwork asphalt rolled on site."},
@@ -500,7 +500,7 @@ class WhatsAppIntegrationTests(TestCase):
                                 "messaging_product": "whatsapp",
                                 "messages": [
                                     {
-                                        "from": "9779841111111",
+                                        "from": "9779800000010",
                                         "id": "wamid.INBOUND_NO_CTX",
                                         "timestamp": "1727083500",
                                         "text": {"body": "Regarding ticket CGMS-2026-TGT999, repair team is on scene."},
@@ -542,7 +542,7 @@ class WhatsAppIntegrationTests(TestCase):
                                 "messaging_product": "whatsapp",
                                 "messages": [
                                     {
-                                        "from": "9779841111111",
+                                        "from": "9779800000010",
                                         "id": "wamid.INBOUND_HEURISTIC",
                                         "timestamp": "1727083600",
                                         "text": {"body": "Work completed successfully by road maintenance team."},
@@ -571,7 +571,7 @@ class WhatsAppIntegrationTests(TestCase):
     # -------------------------------------------------------------
     def test_12_outbound_department_notification_stores_wamid(self):
         res = send_notification_task(
-            recipient='+9779841111111',
+            recipient='+9779800000010',
             message_type='DEPT_NEW_ASSIGNMENT',
             content='New assignment notice for dept',
             complaint_id=self.complaint.id
@@ -616,7 +616,7 @@ class WhatsAppIntegrationTests(TestCase):
                                 "messaging_product": "whatsapp",
                                 "messages": [
                                     {
-                                        "from": "9779841111111",
+                                        "from": "9779800000010",
                                         "id": "wamid.INBOUND_FROM_REMINDER",
                                         "timestamp": "1727084000",
                                         "text": {"body": "Work is in progress, crew on site."},
@@ -656,7 +656,7 @@ class WhatsAppIntegrationTests(TestCase):
         dept_water = Department.objects.create(
             name='Department of Water Supply',
             code='DEPT_WATER_TEST',
-            head_phone='+9779842222222',
+            head_phone='+9779800000011',
             is_active=True
         )
         complaint_water = Complaint.objects.create(
@@ -681,7 +681,7 @@ class WhatsAppIntegrationTests(TestCase):
                                 "messaging_product": "whatsapp",
                                 "messages": [
                                     {
-                                        "from": "9779841111111",  # Roads head
+                                        "from": "9779800000010",  # Roads head
                                         "id": "wamid.INBOUND_WRONG_TOKEN",
                                         "timestamp": "1727084100",
                                         "text": {"body": "Regarding ticket CGMS-2026-WATER01, not our jurisdiction."},
@@ -755,7 +755,7 @@ class WhatsAppIntegrationTests(TestCase):
                                 "messaging_product": "whatsapp",
                                 "messages": [
                                     {
-                                        "from": "9779841111111",
+                                        "from": "9779800000010",
                                         "id": "wamid.INBOUND_AMBIGUOUS_3",
                                         "timestamp": "1727084200",
                                         "text": {"body": "Site inspection done, rolling out asphalt now."},
@@ -803,7 +803,7 @@ class WhatsAppIntegrationTests(TestCase):
 
         unmatched = UnmatchedWhatsAppReply.objects.create(
             department=self.dept,
-            sender_phone='+9779841111111',
+            sender_phone='+9779800000010',
             wamid='wamid.UNMATCHED_TEST_01',
             raw_text='Crew finished paving 50m road segment today.',
             status=UnmatchedWhatsAppReply.Status.PENDING
@@ -860,7 +860,7 @@ class SparrowSMSIntegrationTests(TestCase):
             name='Department of Water Supply',
             code='DEPT_WATER',
             head_name='Er. Sita Thapa',
-            head_phone='+9779841222222',
+            head_phone='+9779800000010',
             is_active=True,
             is_phone_confirmed=True
         )
@@ -869,7 +869,7 @@ class SparrowSMSIntegrationTests(TestCase):
         self.admin_user = User.objects.create_superuser(
             username='admin_sms_test',
             password='TestSuperPassword123!',
-            phone='+9779841000000'
+            phone='+9779800000011'
         )
 
         # Seed Citizen
@@ -877,11 +877,11 @@ class SparrowSMSIntegrationTests(TestCase):
             username='citizen_sms_test',
             password='TestCitizenPassword123!',
             role=User.Role.CITIZEN,
-            phone='+9779841999999'
+            phone='+9779800000001'
         )
         self.citizen = Citizen.objects.create(
             user=self.citizen_user,
-            phone='+9779841999999',
+            phone='+9779800000001',
             full_name='Hari Krishna'
         )
 
@@ -911,15 +911,15 @@ class SparrowSMSIntegrationTests(TestCase):
     # -------------------------------------------------------------
     def test_01_phone_number_normalization_and_validation(self):
         # International with +977
-        self.assertEqual(normalize_sparrow_phone('+9779841234567'), '9841234567')
+        self.assertEqual(normalize_sparrow_phone('+9779800000001'), '9800000001')
         # Without plus: 977
-        self.assertEqual(normalize_sparrow_phone('9779841234567'), '9841234567')
+        self.assertEqual(normalize_sparrow_phone('9779800000001'), '9800000001')
         # With leading 0
-        self.assertEqual(normalize_sparrow_phone('09841234567'), '9841234567')
+        self.assertEqual(normalize_sparrow_phone('09800000001'), '9800000001')
         # Standard local 10 digits
-        self.assertEqual(normalize_sparrow_phone('9841234567'), '9841234567')
+        self.assertEqual(normalize_sparrow_phone('9800000001'), '9800000001')
         # Formatted with spaces and hyphens
-        self.assertEqual(normalize_sparrow_phone('+977 98-4123-4567'), '9841234567')
+        self.assertEqual(normalize_sparrow_phone('+977 98-0000-0001'), '9800000001')
 
         # Rejection of malformed numbers before network hit
         with self.assertRaises(ValueError):
@@ -946,7 +946,7 @@ class SparrowSMSIntegrationTests(TestCase):
     @override_settings(SPARROW_SMS_USE_MOCK=True, MOCK_SPARROW_SMS_SUCCESS=True)
     @patch('requests.post')
     def test_02_mock_toggle_no_network_calls(self, mock_post):
-        res = send_sparrow_sms('+9779841234567', 'CITIZEN_LOGIN_OTP', 'Your code is 123456')
+        res = send_sparrow_sms('+9779800000001', 'CITIZEN_LOGIN_OTP', 'Your code is 123456')
         mock_post.assert_not_called()
         self.assertTrue(res['success'])
         self.assertTrue(res['mock'])
@@ -954,7 +954,7 @@ class SparrowSMSIntegrationTests(TestCase):
 
         # Simulated mock failure
         with override_settings(MOCK_SPARROW_SMS_SUCCESS=False):
-            res_fail = send_sparrow_sms('+9779841234567', 'CITIZEN_LOGIN_OTP', 'Your code is 123456')
+            res_fail = send_sparrow_sms('+9779800000001', 'CITIZEN_LOGIN_OTP', 'Your code is 123456')
             mock_post.assert_not_called()
             self.assertFalse(res_fail['success'])
             self.assertTrue(res_fail['mock'])
@@ -980,7 +980,7 @@ class SparrowSMSIntegrationTests(TestCase):
         }
         mock_post.return_value = mock_resp
 
-        res = send_sparrow_sms('+9779841234567', 'CITIZEN_LOGIN_OTP', 'Your code is 654321')
+        res = send_sparrow_sms('+9779811223399', 'CITIZEN_LOGIN_OTP', 'Your code is 654321')
         self.assertTrue(res['success'])
         self.assertEqual(res['count'], 1)
         self.assertEqual(res['response_code'], 200)
@@ -992,7 +992,7 @@ class SparrowSMSIntegrationTests(TestCase):
         self.assertEqual(call_kwargs['data']['token'], 'live_test_token_123')
         self.assertEqual(call_kwargs['data']['from'], 'CGMS')
         # Crucial: local 10-digit number without +977 prefix
-        self.assertEqual(call_kwargs['data']['to'], '9841234567')
+        self.assertEqual(call_kwargs['data']['to'], '9811223399')
         self.assertEqual(call_kwargs['data']['text'], 'Your code is 654321')
 
     # -------------------------------------------------------------
@@ -1023,7 +1023,7 @@ class SparrowSMSIntegrationTests(TestCase):
 
             # Run async notification task for OTP (routes directly to Sparrow SMS)
             task_result = send_notification_task(
-                recipient='+9779841234567',
+                recipient='+9779811223399',
                 message_type='CITIZEN_LOGIN_OTP',
                 content=f'Testing error code {code}'
             )
@@ -1061,7 +1061,7 @@ class SparrowSMSIntegrationTests(TestCase):
 
         # Standard grievance notification (attempts WhatsApp first, then falls back to SMS)
         result = send_notification_task(
-            recipient='+9779841999999',
+            recipient='+9779800000001',
             message_type='CITIZEN_REGISTRATION',
             content='Your grievance CGMS-2026-SMS001 was registered.',
             complaint_id=self.complaint.id
@@ -1078,7 +1078,7 @@ class SparrowSMSIntegrationTests(TestCase):
         # Test both channels failing
         with override_settings(MOCK_SPARROW_SMS_SUCCESS=False):
             result_both_fail = send_notification_task(
-                recipient='+9779841999999',
+                recipient='+9779800000001',
                 message_type='CITIZEN_REGISTRATION',
                 content='Testing failure of both channels.',
                 complaint_id=self.complaint.id
@@ -1097,7 +1097,7 @@ class SparrowSMSIntegrationTests(TestCase):
     def test_06_direct_otp_routes_to_sparrow_sms(self):
         otp_msg = "Your CGMS verification code is: 554433. Valid for 10 minutes."
         result = send_notification_task(
-            recipient='+9779841999999',
+            recipient='+9779800000001',
             message_type='CITIZEN_LOGIN_OTP',
             content=otp_msg
         )
@@ -1185,7 +1185,7 @@ class SparrowSMSIntegrationTests(TestCase):
 
         # Verify logged NotificationLog records sms_parts
         res = send_notification_task(
-            recipient='+9779841999999',
+            recipient='+9779800000001',
             message_type='CITIZEN_LOGIN_OTP',
             content=devanagari_long
         )
@@ -1197,13 +1197,13 @@ class SparrowSMSIntegrationTests(TestCase):
         """SMS_ALLOWLIST blocks any number not explicitly permitted when active or in DEBUG mode."""
         from notifications.services.sms_email_service import send_sparrow_sms
 
-        with override_settings(DEBUG=True, SMS_ALLOWLIST='9867071401'):
+        with override_settings(DEBUG=True, SMS_ALLOWLIST='9800000001'):
             # Permitted number
-            res_allowed = send_sparrow_sms('9867071401', 'Allowed SMS text')
+            res_allowed = send_sparrow_sms('9800000001', 'Allowed SMS text')
             self.assertEqual(res_allowed['status'], 'SENT')
 
             # Blocked number
-            res_blocked = send_sparrow_sms('9841234567', 'Blocked SMS text')
+            res_blocked = send_sparrow_sms('9800000002', 'Blocked SMS text')
             self.assertEqual(res_blocked['status'], 'blocked')
             self.assertEqual(res_blocked['reason'], 'BLOCKED_BY_ALLOWLIST')
 
@@ -1212,7 +1212,7 @@ class SparrowSMSIntegrationTests(TestCase):
         from notifications.services.sms_email_service import send_sparrow_sms
 
         with override_settings(DEBUG=False, SMS_ALLOWLIST='', SPARROW_SMS_USE_MOCK=True):
-            res = send_sparrow_sms('9841234567', 'Production SMS text')
+            res = send_sparrow_sms('9800000001', 'Production SMS text')
             self.assertEqual(res['status'], 'SENT')
 
     def test_sms_templates_branding(self):
@@ -1304,7 +1304,7 @@ class WhatsAppProductionReadinessTests(TestCase):
             name='Department of Environment & Waste Management',
             code='DEPT_ENV',
             head_name='Er. Sarita Sharma',
-            head_phone='+9779867071401',
+            head_phone='+9779800000010',
             is_active=True,
             is_phone_confirmed=True
         )
@@ -1313,7 +1313,7 @@ class WhatsAppProductionReadinessTests(TestCase):
             username='dept_head_sarita',
             password='TestPassword123!',
             role=User.Role.DEPT_HEAD,
-            phone='+9779867071401',
+            phone='+9779800000010',
             department=self.dept,
             is_phone_verified=True
         )
@@ -1327,15 +1327,15 @@ class WhatsAppProductionReadinessTests(TestCase):
 
         # Citizen User & Citizen
         self.citizen_user = User.objects.create_user(
-            username='citizen_user_9841998877',
+            username='citizen_user_9800000001',
             first_name='Adit Tripathi',
-            phone='+9779841998877',
+            phone='+9779800000001',
             role=User.Role.CITIZEN,
             is_phone_verified=True
         )
         self.citizen = Citizen.objects.create(
             user=self.citizen_user,
-            phone='+9779841998877',
+            phone='+9779800000001',
             full_name='Adit Tripathi',
             whatsapp_consent=True,
             whatsapp_consent_at=timezone.now(),
@@ -1488,7 +1488,7 @@ class WhatsAppProductionReadinessTests(TestCase):
                                 "id": wamid,
                                 "status": "delivered",
                                 "timestamp": "1711234567",
-                                "recipient_id": "9779841998877"
+                                "recipient_id": "9779800000001"
                             }]
                         }
                     }]
@@ -1525,7 +1525,7 @@ class WhatsAppProductionReadinessTests(TestCase):
                                 "id": wamid,
                                 "status": "read",
                                 "timestamp": "1711234599",
-                                "recipient_id": "9779841998877"
+                                "recipient_id": "9779800000001"
                             }]
                         }
                     }]
@@ -1587,7 +1587,7 @@ class WhatsAppProductionReadinessTests(TestCase):
                             "id": wamid,
                             "status": "failed",
                             "timestamp": "1711234900",
-                            "recipient_id": "9779841998877",
+                            "recipient_id": "9779800000001",
                             "errors": [{
                                 "code": 131056,
                                 "title": "Pairing rate limit reached",
@@ -1639,7 +1639,7 @@ class WhatsAppProductionReadinessTests(TestCase):
         from datetime import timedelta
 
         # Ensure no window exists or window expired > 24 hours ago
-        WhatsAppConversationWindow.objects.filter(phone__endswith='9867071401').delete()
+        WhatsAppConversationWindow.objects.filter(phone__endswith='9800000010').delete()
 
         # Freeform clarification message outside window -> SMS fallback
         res_outside = send_notification_task(
@@ -1661,7 +1661,7 @@ class WhatsAppProductionReadinessTests(TestCase):
                     "value": {
                         "messaging_product": "whatsapp",
                         "messages": [{
-                            "from": "9779867071401",
+                            "from": "9779800000010",
                             "id": "wamid.INBOUND_001",
                             "timestamp": "1711234950",
                             "type": "text",
@@ -1684,7 +1684,7 @@ class WhatsAppProductionReadinessTests(TestCase):
             self.assertEqual(resp.status_code, status.HTTP_200_OK)
 
         # Verify window is now active (< 24 hours)
-        window = WhatsAppConversationWindow.objects.filter(phone__endswith='9867071401').first()
+        window = WhatsAppConversationWindow.objects.filter(phone__endswith='9800000010').first()
         self.assertIsNotNone(window)
         self.assertTrue(window.is_window_active())
 
@@ -1773,13 +1773,13 @@ class WhatsAppProductionReadinessTests(TestCase):
 
         # Verify debug_otp is NEVER returned when DEBUG=False
         with override_settings(DEBUG=False):
-            res_otp = self.client.post('/api/v1/auth/citizen/request-otp/', {'phone': '9841112233'})
+            res_otp = self.client.post('/api/v1/auth/citizen/request-otp/', {'phone': '9800000002'})
             self.assertEqual(res_otp.status_code, status.HTTP_200_OK)
             self.assertNotIn('debug_otp', res_otp.data, "debug_otp MUST NOT leak when DEBUG=False!")
 
         # Verify debug_otp is returned in development when DEBUG=True
         with override_settings(DEBUG=True):
-            res_dev_otp = self.client.post('/api/v1/auth/citizen/request-otp/', {'phone': '9841112244'})
+            res_dev_otp = self.client.post('/api/v1/auth/citizen/request-otp/', {'phone': '9800000003'})
             self.assertEqual(res_dev_otp.status_code, status.HTTP_200_OK)
             self.assertIn('debug_otp', res_dev_otp.data)
 
@@ -1833,22 +1833,31 @@ class WhatsAppProductionReadinessTests(TestCase):
             self.assertEqual(post_res.status_code, status.HTTP_200_OK)
             self.assertTrue(post_res.data['health']['is_token_valid'])
 
+class NotificationSafetyTests(TestCase):
+    """
+    Critical safety tests for SMS spend protection, OTP masking, test number guards,
+    production URL enforcement, and runtime config-status reporting.
+    Must NEVER be skipped regardless of WHATSAPP_ENABLED status.
+    """
+    def setUp(self):
+        self.client = APIClient()
+
     # -------------------------------------------------------------
-    # 9. Test Runner Sparrow HTTP Safety Guard
+    # 1. Test Runner Sparrow HTTP Safety Guard
     # -------------------------------------------------------------
-    def test_09_sparrow_http_safety_guard_blocks_real_api_in_tests(self):
+    def test_01_sparrow_http_safety_guard_blocks_real_api_in_tests(self):
         import requests
         with self.assertRaises(RuntimeError) as ctx:
             requests.get("https://api.sparrowsms.com/v2/sms/")
         self.assertIn("CRITICAL SAFETY GUARD", str(ctx.exception))
 
     # -------------------------------------------------------------
-    # 10. OTP Plaintext Masking in NotificationLog
+    # 2. OTP Plaintext Masking in NotificationLog
     # -------------------------------------------------------------
-    def test_10_notification_log_never_stores_plaintext_otp(self):
+    def test_02_notification_log_never_stores_plaintext_otp(self):
         # 1. English OTP text
         log1 = NotificationLog.objects.create(
-            recipient="9841112233",
+            recipient="9800000001",
             channel_attempted=NotificationLog.Channel.SMS,
             message_type="CITIZEN_LOGIN_OTP",
             content="Budhanilkantha Mun. CGMS: Your OTP is 584920. Valid for 10 mins.",
@@ -1859,7 +1868,7 @@ class WhatsAppProductionReadinessTests(TestCase):
 
         # 2. Nepali OTP text
         log2 = NotificationLog.objects.create(
-            recipient="9841112233",
+            recipient="9800000001",
             channel_attempted=NotificationLog.Channel.SMS,
             message_type="DEPT_PHONE_CONFIRMATION_OTP",
             content="बूढानीलकण्ठ न.पा. गुनासो: तपाईंको प्रमाणीकरण OTP 938471 हो।",
@@ -1869,9 +1878,9 @@ class WhatsAppProductionReadinessTests(TestCase):
         self.assertIn("******", log2.content)
 
     # -------------------------------------------------------------
-    # 11. Production URLs Safety Check
+    # 3. Production URLs Safety Check
     # -------------------------------------------------------------
-    def test_11_production_url_safety_check_rejects_localhost(self):
+    def test_03_production_url_safety_check_rejects_localhost(self):
         with override_settings(
             DEBUG=False,
             WHATSAPP_USE_MOCK=False,
@@ -1907,12 +1916,13 @@ class WhatsAppProductionReadinessTests(TestCase):
             self.assertEqual(len(errors_valid), 0)
 
     # -------------------------------------------------------------
-    # 12. Test Phone Prefix Rejection Guard
+    # 4. Test Phone Number Rejection Guard & Allowed Real Numbers
     # -------------------------------------------------------------
-    def test_12_test_phone_prefixes_blocked_from_real_send(self):
-        from notifications.services.sms_email_service import send_sparrow_sms
-        # When mock is False, real send path must block test prefixes
-        with override_settings(SPARROW_SMS_USE_MOCK=False, SPARROW_SMS_TOKEN='token'):
+    def test_04_test_phone_numbers_blocked_and_allowed_from_real_send(self):
+        from notifications.services.sms_email_service import send_sparrow_sms, TEST_PHONE_NUMBERS
+
+        # 1. Exact numbers in TEST_PHONE_NUMBERS are rejected by real send path
+        with override_settings(SPARROW_SMS_USE_MOCK=False, SPARROW_SMS_TOKEN='token', SMS_ALLOWLIST=[]):
             res = send_sparrow_sms(
                 recipient="9800000001",
                 message_type="CITIZEN_LOGIN_OTP",
@@ -1920,6 +1930,62 @@ class WhatsAppProductionReadinessTests(TestCase):
             )
             self.assertFalse(res['success'])
             self.assertEqual(res['status'], 'blocked')
-            self.assertEqual(res['reason'], 'TEST_PHONE_PREFIX_REJECTED')
+            self.assertEqual(res['reason'], 'TEST_PHONE_NUMBER_REJECTED')
+
+        # 2. Real numbers 9811223399 and 9800123456 are NOT blocked by test phone guard
+        self.assertNotIn("9811223399", TEST_PHONE_NUMBERS)
+        self.assertNotIn("9800123456", TEST_PHONE_NUMBERS)
+        with override_settings(SPARROW_SMS_USE_MOCK=False, SPARROW_SMS_TOKEN='token', SMS_ALLOWLIST=[]):
+            with patch('requests.post') as mock_post:
+                mock_post.return_value = MagicMock(
+                    status_code=200,
+                    json=lambda: {"count": 1, "response_code": 200, "response": "1 SMS Part Sent"}
+                )
+                res_9811 = send_sparrow_sms(
+                    recipient="9811223399",
+                    message_type="CITIZEN_LOGIN_OTP",
+                    content="Allowed send"
+                )
+                self.assertTrue(res_9811['success'])
+                self.assertNotEqual(res_9811.get('status'), 'blocked')
+
+                res_9800 = send_sparrow_sms(
+                    recipient="9800123456",
+                    message_type="CITIZEN_LOGIN_OTP",
+                    content="Allowed send"
+                )
+                self.assertTrue(res_9800['success'])
+                self.assertNotEqual(res_9800.get('status'), 'blocked')
+
+    # -------------------------------------------------------------
+    # 5. Config Status Endpoint (GET /api/v1/config-status/)
+    # -------------------------------------------------------------
+    def test_05_config_status_endpoint_returns_modes_without_secrets(self):
+        resp = self.client.get('/api/v1/config-status/')
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertIn('sms_mock', data)
+        self.assertIn('debug', data)
+        self.assertIsInstance(data['sms_mock'], bool)
+        self.assertIsInstance(data['debug'], bool)
+
+        # Confirm no secrets leaked
+        self.assertNotIn('token', data)
+        self.assertNotIn('secret', data)
+        self.assertNotIn('password', data)
+        self.assertNotIn('api_key', data)
+
+    # -------------------------------------------------------------
+    # 6. Celery Worker SMS Mode Task
+    # -------------------------------------------------------------
+    def test_06_get_celery_worker_sms_mode_task(self):
+        from notifications.tasks import get_celery_worker_sms_mode
+        with override_settings(SPARROW_SMS_USE_MOCK=True):
+            result = get_celery_worker_sms_mode()
+            self.assertTrue(result)
+        with override_settings(SPARROW_SMS_USE_MOCK=False):
+            result_false = get_celery_worker_sms_mode()
+            self.assertFalse(result_false)
+
 
 

@@ -18,7 +18,7 @@ class CitizenAuthenticationTests(TestCase):
     def setUp(self):
         cache.clear()
         self.client = APIClient()
-        self.phone = f"98{random.randint(10000000, 99999999)}"
+        self.phone = "9800000001"
 
     def test_otp_request_and_debug_otp_behavior(self):
         # Under DEBUG=True and SPARROW_SMS_USE_MOCK=True, debug_otp should be returned
@@ -30,14 +30,14 @@ class CitizenAuthenticationTests(TestCase):
 
         # Under DEBUG=True but SPARROW_SMS_USE_MOCK=False, debug_otp must NOT be returned
         with override_settings(DEBUG=True, SPARROW_SMS_USE_MOCK=False):
-            phone2 = f"98{random.randint(10000000, 99999999)}"
+            phone2 = "9800000002"
             resp = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": phone2}, format="json")
             self.assertEqual(resp.status_code, status.HTTP_200_OK)
             self.assertNotIn("debug_otp", resp.data)
 
         # Under DEBUG=False, debug_otp must NEVER be returned
         with override_settings(DEBUG=False, SPARROW_SMS_USE_MOCK=True):
-            phone3 = f"98{random.randint(10000000, 99999999)}"
+            phone3 = "9800000003"
             resp = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": phone3}, format="json")
             self.assertEqual(resp.status_code, status.HTTP_200_OK)
             self.assertNotIn("debug_otp", resp.data)
@@ -120,7 +120,7 @@ class StaffAuthenticationAndLockoutTests(TestCase):
             name_ne="वातावरण तथा सरसफाई",
             code="DEPT_TEST_SAN",
             head_name="Binod Pathak",
-            head_phone="9705689558"
+            head_phone="9800000010"
         )
         self.staff_user = User.objects.create_user(
             username="test_dept_sanitation",
@@ -128,7 +128,7 @@ class StaffAuthenticationAndLockoutTests(TestCase):
             role=User.Role.DEPT_HEAD,
             department=self.dept,
             is_staff=True,
-            phone="9705689558"
+            phone="9800000010"
         )
 
     def test_staff_lockout_after_5_failed_logins(self):
@@ -212,8 +212,8 @@ class StaffAuthenticationAndLockoutTests(TestCase):
 class TenantIsolationTests(TestCase):
     def setUp(self):
         self.client = APIClient()
-        self.dept_a = Department.objects.create(name="Dept A", code="DEPT_A", head_phone="9705689558")
-        self.dept_b = Department.objects.create(name="Dept B", code="DEPT_B", head_phone="9705689558")
+        self.dept_a = Department.objects.create(name="Dept A", code="DEPT_A", head_phone="9800000011")
+        self.dept_b = Department.objects.create(name="Dept B", code="DEPT_B", head_phone="9800000012")
 
         self.user_a = User.objects.create_user(
             username="head_a", password="Password123!", role=User.Role.DEPT_HEAD,
@@ -236,7 +236,7 @@ class TenantIsolationTests(TestCase):
         )
 
         cit_user = User.objects.create_user(username="citizen_iso", role=User.Role.CITIZEN)
-        self.citizen = Citizen.objects.create(user=cit_user, phone="9899999999", full_name="Iso Cit")
+        self.citizen = Citizen.objects.create(user=cit_user, phone="9800000013", full_name="Iso Cit")
 
         self.complaint_a = Complaint.objects.create(
             citizen=self.citizen, category=self.cat_a, department=self.dept_a,

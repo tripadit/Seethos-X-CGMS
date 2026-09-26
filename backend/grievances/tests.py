@@ -33,7 +33,7 @@ class CGMSCoreSystemTests(TestCase):
             name='Department of Infrastructure & Roads',
             code='DEPT_ROADS',
             head_name='Er. Rajesh Koirala',
-            head_phone='+9779841111111',
+            head_phone='+9779800000010',
             is_active=True,
             is_phone_confirmed=True
         )
@@ -41,7 +41,7 @@ class CGMSCoreSystemTests(TestCase):
             name='Department of Water Supply & Sewerage',
             code='DEPT_WATER',
             head_name='Sunita Shakya',
-            head_phone='+9779842222222',
+            head_phone='+9779800000011',
             is_active=True,
             is_phone_confirmed=True
         )
@@ -79,12 +79,12 @@ class CGMSCoreSystemTests(TestCase):
         self.citizen_user = User.objects.create_user(
             username='citizen_test',
             password='CitizenPass123!',
-            phone='+9779812345678',
+            phone='+9779800000002',
             role=User.Role.CITIZEN
         )
         self.citizen = Citizen.objects.create(
             user=self.citizen_user,
-            phone='+9779812345678',
+            phone='+9779800000002',
             full_name='Test Citizen'
         )
 
@@ -92,7 +92,7 @@ class CGMSCoreSystemTests(TestCase):
     # Test 1: OTP flow issuing a working JWT session
     # -------------------------------------------------------------
     def test_01_otp_flow_issues_working_jwt_session(self):
-        test_phone = '+9779899999999'
+        test_phone = '+9779800000003'
 
         # 1. Request OTP
         req_res = self.client.post('/api/v1/auth/citizen/request-otp/', {'phone': test_phone})
@@ -221,8 +221,8 @@ class CGMSCoreSystemTests(TestCase):
         primary_token = res1.data['token']
 
         # 2. Second Citizen submits similar complaint in same ward & category
-        citizen2_user = User.objects.create_user(username='citizen2', password='Pass', phone='+9779822222222', role=User.Role.CITIZEN)
-        Citizen.objects.create(user=citizen2_user, phone='+9779822222222', full_name='Second Citizen')
+        citizen2_user = User.objects.create_user(username='citizen2', password='Pass', phone='+9779800000004', role=User.Role.CITIZEN)
+        Citizen.objects.create(user=citizen2_user, phone='+9779800000004', full_name='Second Citizen')
         self.client.force_authenticate(user=citizen2_user)
 
         res2 = self.client.post('/api/v1/grievances/submit/', {
@@ -307,7 +307,7 @@ class CGMSCoreSystemTests(TestCase):
         # Force WhatsApp mock to report failure, but SMS to succeed
         with override_settings(MOCK_WHATSAPP_SUCCESS=False, MOCK_SMS_SUCCESS=True):
             res = send_notification_task(
-                recipient='+9779812345678',
+                recipient='+9779800000002',
                 message_type='TEST_FALLBACK_CHECK',
                 content='Testing automatic fallback when WhatsApp service fails.'
             )
@@ -326,7 +326,7 @@ class CGMSCoreSystemTests(TestCase):
     # -------------------------------------------------------------
     def test_08_department_phone_change_requires_confirmation(self):
         self.client.force_authenticate(user=self.admin)
-        new_phone = '+9779849998888'
+        new_phone = '+9779800000005'
 
         # 1. Request phone change
         req_res = self.client.post(f'/api/v1/departments/{self.dept_roads.id}/request-phone-change/', {
@@ -336,7 +336,7 @@ class CGMSCoreSystemTests(TestCase):
 
         self.dept_roads.refresh_from_db()
         # Head phone MUST NOT change yet!
-        self.assertEqual(self.dept_roads.head_phone, '+9779841111111')
+        self.assertEqual(self.dept_roads.head_phone, '+9779800000010')
         self.assertEqual(self.dept_roads.pending_phone, new_phone)
 
         # Audit history created with status PENDING
@@ -411,7 +411,7 @@ class CGMSCoreSystemTests(TestCase):
         from django.core.cache import cache
         cache.clear()
 
-        test_phone = '+9779841999888'
+        test_phone = '+9779800000006'
         url = '/api/v1/auth/citizen/request-otp/'
 
         # Fire 5 allowed requests within the 1-hour window
@@ -425,7 +425,7 @@ class CGMSCoreSystemTests(TestCase):
         self.assertIn("Too many OTP requests", res_6.data.get('error', ''))
 
         # A different phone number should NOT be blocked by the first phone's rate limit
-        res_other = self.client.post(url, {'phone': '+9779841999889'})
+        res_other = self.client.post(url, {'phone': '+9779800000007'})
         self.assertEqual(res_other.status_code, status.HTTP_200_OK)
 
         # Also verify OTP verify endpoint rate limiting (5 attempts per 15 minutes)

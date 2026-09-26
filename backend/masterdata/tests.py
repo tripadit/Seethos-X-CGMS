@@ -23,7 +23,7 @@ class PartnerAPIAuthenticationTests(TestCase):
             name="Roads & Infra",
             name_ne="सडक तथा पूर्वाधार",
             code="DEPT_ROADS_TEST",
-            head_phone="9705689558"
+            head_phone="9800000010"
         )
         self.category = Category.objects.create(
             name="Pothole Repair",
@@ -71,7 +71,7 @@ class PartnerAPIFlowTests(TestCase):
             name="Waste Management",
             name_ne="फोहोरमैला व्यवस्थापन",
             code="DEPT_WASTE_TEST",
-            head_phone="9705689558"
+            head_phone="9800000011"
         )
         self.category = Category.objects.create(
             name="Garbage Pile",
@@ -81,7 +81,7 @@ class PartnerAPIFlowTests(TestCase):
             default_sla_hours=24,
             default_reply_sla_hours=12
         )
-        self.phone = f"98{random.randint(10000000, 99999999)}"
+        self.phone = "9800000001"
 
     def test_full_partner_citizen_and_complaint_lifecycle(self):
         # 1. Partner requests OTP for citizen
@@ -170,7 +170,7 @@ class SuperAdminPowersTests(TestCase):
             code="DEPT_INFRA",
             head_name="Sunil Maharjan",
             designation="Senior Engineer",
-            head_phone="9705689558"
+            head_phone="9800000012"
         )
         self.dept_police = Department.objects.create(
             name="Municipal Police",
@@ -178,7 +178,7 @@ class SuperAdminPowersTests(TestCase):
             code="DEPT_POLICE",
             head_name="Raju Shrestha",
             designation="Police Inspector",
-            head_phone="9705689558"
+            head_phone="9800000013"
         )
         self.super_admin = User.objects.create_user(
             username="admin_powers",
@@ -202,13 +202,13 @@ class SuperAdminPowersTests(TestCase):
             default_reply_sla_hours=12
         )
         cit_user = User.objects.create_user(username="cit_powers", role=User.Role.CITIZEN)
-        self.citizen = Citizen.objects.create(user=cit_user, phone="9855555555", full_name="Power Cit")
+        self.citizen = Citizen.objects.create(user=cit_user, phone="9800000014", full_name="Power Cit")
 
     def test_super_admin_contact_override_with_audit_log(self):
         self.client.force_authenticate(user=self.super_admin)
         override_payload = {
             "head_name": "Sunil Maharjan Updated",
-            "head_phone": "9851237818",
+            "head_phone": "9800000015",
             "reason": "Updated to official municipal direct line per chief administrative officer directive."
         }
         resp = self.client.post(
@@ -218,7 +218,7 @@ class SuperAdminPowersTests(TestCase):
         )
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.dept_infra.refresh_from_db()
-        self.assertEqual(self.dept_infra.head_phone, "9851237818")
+        self.assertEqual(self.dept_infra.head_phone, "9800000015")
         self.assertEqual(self.dept_infra.head_name, "Sunil Maharjan Updated")
         self.assertTrue(self.dept_infra.is_phone_confirmed)
 
@@ -229,13 +229,13 @@ class SuperAdminPowersTests(TestCase):
         ).first()
         self.assertIsNotNone(audit)
         self.assertEqual(audit.performed_by, self.super_admin)
-        self.assertEqual(audit.details["new_phone"], "9851237818")
+        self.assertEqual(audit.details["new_phone"], "9800000015")
 
     def test_contact_override_requires_reason(self):
         self.client.force_authenticate(user=self.super_admin)
         resp = self.client.post(
             f"/api/v1/departments/{self.dept_infra.id}/override-contact/",
-            {"head_phone": "9851237818"},
+            {"head_phone": "9800000015"},
             format="json"
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
@@ -245,7 +245,7 @@ class SuperAdminPowersTests(TestCase):
         self.client.force_authenticate(user=self.dept_head)
         resp = self.client.post(
             f"/api/v1/departments/{self.dept_infra.id}/override-contact/",
-            {"head_phone": "9851237818", "reason": "Self update attempt"},
+            {"head_phone": "9800000015", "reason": "Self update attempt"},
             format="json"
         )
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)

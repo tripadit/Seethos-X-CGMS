@@ -215,6 +215,11 @@ Configure Nginx reverse proxy and virtual host:
 
 ```bash
 sudo cp /var/www/cgms/deploy/nginx.conf /etc/nginx/sites-available/cgms
+
+# Replace placeholder YOUR_DOMAIN_HERE with the municipality domain:
+# e.g., sudo sed -i 's/YOUR_DOMAIN_HERE/cgms.budhanilkanthamun.gov.np/g' /etc/nginx/sites-available/cgms
+sudo sed -i 's/YOUR_DOMAIN_HERE/<your_registered_domain>/g' /etc/nginx/sites-available/cgms
+
 sudo ln -s /etc/nginx/sites-available/cgms /etc/nginx/sites-enabled/
 sudo rm -f /etc/nginx/sites-enabled/default
 
@@ -224,7 +229,7 @@ sudo systemctl reload nginx
 
 Obtain free SSL certificate via Let's Encrypt:
 ```bash
-sudo certbot --nginx -d cgms.budhanilkanthamun.gov.np
+sudo certbot --nginx -d <your_registered_domain>
 ```
 
 ---

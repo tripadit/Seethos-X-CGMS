@@ -15,6 +15,10 @@ SPARROW_ERROR_MESSAGES = {
     1013: "Insufficient Credits",
 }
 
+# Exact set of test phone numbers reserved for automated tests and E2E verification.
+# Real dispatches to any of these numbers are strictly rejected by the real send path.
+TEST_PHONE_NUMBERS = {f"98000000{i:02d}" for i in range(1, 100)}
+
 
 def normalize_sparrow_phone(phone: str) -> str:
     """
@@ -105,7 +109,26 @@ def send_sparrow_sms(
             'sms_parts': sms_parts,
         }
 
-    # 2. SMS Safety Check:
+    use_mock = getattr(settings, 'SPARROW_SMS_USE_MOCK', True)
+    token = getattr(settings, 'SPARROW_SMS_TOKEN', '').strip()
+
+    # 2. Test Phone Rejection Guard:
+    # Any phone in TEST_PHONE_NUMBERS is strictly rejected by the real send path
+    if not use_mock and token and clean_recipient in TEST_PHONE_NUMBERS:
+        err = f"Safety Block: Real SMS cannot be dispatched to test phone {clean_recipient} (test number rejected)."
+        logger.error(f"[Sparrow SMS Test Phone Blocked] {err}")
+        return {
+            'success': False,
+            'channel': 'SMS',
+            'response_code': 400,
+            'status': 'blocked',
+            'reason': 'TEST_PHONE_NUMBER_REJECTED',
+            'error': err,
+            'mock': False,
+            'sms_parts': sms_parts
+        }
+
+    # 3. SMS Safety Check:
     # When SMS_ALLOWLIST is configured, SMS dispatches go ONLY to allowlisted numbers.
     raw_allowlist = getattr(settings, 'SMS_ALLOWLIST', [])
     if isinstance(raw_allowlist, str):
@@ -132,10 +155,7 @@ def send_sparrow_sms(
             'sms_parts': sms_parts
         }
 
-    use_mock = getattr(settings, 'SPARROW_SMS_USE_MOCK', True)
-    token = getattr(settings, 'SPARROW_SMS_TOKEN', '').strip()
-
-    # 3. Configurable Mock Mode (offline testing / CI without burning credits)
+    # 4. Configurable Mock Mode (offline testing / CI without burning credits)
     if use_mock or not token:
         if getattr(settings, 'MOCK_SPARROW_SMS_SUCCESS', True):
             logger.info(f"[Sparrow SMS Mock Success] Dispatched SMS to {clean_recipient} ({sms_parts} parts)")
@@ -160,23 +180,6 @@ def send_sparrow_sms(
                 'error': err,
                 'sms_parts': sms_parts
             }
-
-    # 3b. Test Phone Rejection Guard:
-    # Any phone starting with TEST_PHONE_PREFIXES is strictly rejected by the real send path
-    TEST_PHONE_PREFIXES = ('980000', '981122', '982233', '989999')
-    if clean_recipient.startswith(TEST_PHONE_PREFIXES):
-        err = f"Safety Block: Real SMS cannot be dispatched to test phone {clean_recipient} (test prefix rejected)."
-        logger.error(f"[Sparrow SMS Test Phone Blocked] {err}")
-        return {
-            'success': False,
-            'channel': 'SMS',
-            'response_code': 400,
-            'status': 'blocked',
-            'reason': 'TEST_PHONE_PREFIX_REJECTED',
-            'error': err,
-            'mock': False,
-            'sms_parts': sms_parts
-        }
 
     # 4. Real HTTP POST to Sparrow SMS Gateway
     api_url = getattr(settings, 'SPARROW_SMS_API_URL', 'https://api.sparrowsms.com/v2/sms/')

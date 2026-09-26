@@ -31,6 +31,7 @@ def verify_all():
     # ------------------------------------------------------------------
     # Safety Check: Refuse to run outside mock dev/test environment
     # ------------------------------------------------------------------
+    # 1. Local environment check
     if not getattr(settings, 'SPARROW_SMS_USE_MOCK', False):
         print("\n[REFUSAL] SPARROW_SMS_USE_MOCK is False. Refusing to run E2E verification to prevent real SMS dispatch!")
         sys.exit(1)
@@ -43,10 +44,40 @@ def verify_all():
         print(f"\n[REFUSAL] Database '{db_name}' is not recognized as a dev/test database. Refusing to run!")
         sys.exit(1)
 
-    # Clearly fake numbers with explicit TEST_PHONE_PREFIX (980000)
-    TEST_PHONE_PREFIX = "980000"
+    # 2. Running HTTP server check (GET /api/v1/config-status/)
+    try:
+        cfg_res = requests.get(f"{BASE_URL}/config-status/", timeout=5)
+        if cfg_res.status_code != 200:
+            print(f"\n[REFUSAL] Running server returned HTTP {cfg_res.status_code} at /api/v1/config-status/. Refusing to run!")
+            sys.exit(1)
+        cfg_data = cfg_res.json()
+        if not cfg_data.get("sms_mock"):
+            print(f"\n[REFUSAL] Running server reports sms_mock={cfg_data.get('sms_mock')}. Refusing to run E2E to prevent live SMS!")
+            sys.exit(1)
+        print(f"[GUARD PASS] Running server confirmed in mock mode (sms_mock={cfg_data.get('sms_mock')}, debug={cfg_data.get('debug')})")
+    except Exception as e:
+        print(f"\n[REFUSAL] Failed to verify running server /api/v1/config-status/: {e}")
+        sys.exit(1)
+
+    # 3. Running Celery worker check (Celery task execution)
+    try:
+        from notifications.tasks import get_celery_worker_sms_mode
+        worker_res = get_celery_worker_sms_mode.delay()
+        worker_mock = worker_res.get(timeout=10)
+        if not worker_mock:
+            print(f"\n[REFUSAL] Running Celery worker reports SPARROW_SMS_USE_MOCK={worker_mock}. Refusing to run E2E!")
+            sys.exit(1)
+        print(f"[GUARD PASS] Running Celery worker confirmed in mock mode (SPARROW_SMS_USE_MOCK={worker_mock})")
+    except Exception as e:
+        print(f"\n[REFUSAL] Failed to verify running Celery worker mock status: {e}")
+        sys.exit(1)
+
+    # Exact test numbers from TEST_PHONE_NUMBERS
+    from notifications.services.sms_email_service import TEST_PHONE_NUMBERS
     cit_phone = "+9779800000001"
     p_phone = "+9779800000002"
+    assert "9800000001" in TEST_PHONE_NUMBERS
+    assert "9800000002" in TEST_PHONE_NUMBERS
 
     # Track all entity IDs created in this specific run for safe isolated teardown
     created_complaint_ids = []
@@ -270,7 +301,7 @@ def verify_all():
             f"{BASE_URL}/masterdata/departments/{sanitation_dept.id}/override-contact/",
             json={
                 "head_name": "Er. Dinesh Sharma",
-                "head_phone": "9705689558",
+                "head_phone": "9800000003",
                 "reason": "Administrative restructuring by municipal executive order."
             },
             headers=admin_headers
@@ -378,7 +409,7 @@ def verify_all():
 
         # Strictly clean up temporary test artifacts created during this run by ID
         # Never bulk-delete by status or phone
-        test_phones = [cit_phone, p_phone, "9800000001", "9800000002"]
+        test_phones = [cit_phone, p_phone, "9800000001", "9800000002", "9800000003"]
         notif_ids = list(NotificationLog.objects.filter(recipient__in=test_phones).values_list('id', flat=True))
         if notif_ids:
             NotificationLog.objects.filter(id__in=notif_ids).delete()
