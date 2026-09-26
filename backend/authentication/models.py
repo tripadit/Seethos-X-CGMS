@@ -1,4 +1,4 @@
-import random
+import secrets
 from datetime import timedelta
 from django.db import models
 from django.contrib.auth.models import AbstractUser
@@ -11,7 +11,7 @@ class User(AbstractUser):
         CITIZEN = 'CITIZEN', 'Citizen'
 
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.CITIZEN)
-    phone = models.CharField(max_length=20, null=True, blank=True)
+    phone = models.CharField(max_length=20, null=True, blank=True, db_index=True)
     department = models.ForeignKey(
         'masterdata.Department',
         on_delete=models.SET_NULL,
@@ -23,6 +23,11 @@ class User(AbstractUser):
     must_change_password = models.BooleanField(default=False)
     failed_login_attempts = models.PositiveIntegerField(default=0)
     locked_until = models.DateTimeField(null=True, blank=True)
+
+    # TOTP Two-Factor Authentication (mandatory for Super Admin, optional for Dept Head)
+    totp_secret = models.CharField(max_length=64, blank=True, null=True)
+    is_totp_enabled = models.BooleanField(default=False)
+    totp_setup_required = models.BooleanField(default=False)
 
     def is_locked(self):
         if self.locked_until and timezone.now() < self.locked_until:
@@ -95,8 +100,8 @@ class OTPRequest(models.Model):
 
     @classmethod
     def generate_otp(cls, phone: str, purpose: str = Purpose.CITIZEN_AUTH, validity_minutes: int = 10) -> 'OTPRequest':
-        # 6-digit random code
-        code = f"{random.randint(100000, 999999)}"
+        # 6-digit cryptographically secure random code
+        code = f"{secrets.randbelow(900000) + 100000}"
         # Invalidate previous unverified OTPs for the same phone & purpose
         cls.objects.filter(phone=phone, purpose=purpose, is_verified=False).delete()
         expires_at = timezone.now() + timedelta(minutes=validity_minutes)

@@ -51,10 +51,15 @@ class NotificationLog(models.Model):
     meta_error_code = models.CharField(max_length=50, blank=True, null=True)
     error_message = models.TextField(blank=True)
     sms_parts = models.PositiveIntegerField(default=1, help_text="Number of telecom SMS billable segments.")
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['recipient', '-created_at']),
+            models.Index(fields=['status', '-created_at']),
+            models.Index(fields=['created_at']),
+        ]
 
     @property
     def provider_message_id(self):

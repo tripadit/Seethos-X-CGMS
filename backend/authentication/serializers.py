@@ -60,6 +60,13 @@ class StaffLoginSerializer(serializers.Serializer):
                 "Please try again after 15 minutes."
             )
 
+        request = self.context.get('request')
+        ip_addr = None
+        user_agent = ''
+        if request:
+            ip_addr = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', '')).split(',')[0].strip()
+            user_agent = request.META.get('HTTP_USER_AGENT', '')
+
         authenticated_user = authenticate(username=username, password=password)
 
         if not authenticated_user:
@@ -70,7 +77,8 @@ class StaffLoginSerializer(serializers.Serializer):
                     action=AuditLog.Action.FAILED_LOGIN,
                     target_entity="User",
                     target_id=str(user.id),
-                    details={"username": username, "failed_attempts": user.failed_login_attempts}
+                    ip_address=ip_addr,
+                    details={"username": username, "failed_attempts": user.failed_login_attempts, "user_agent": user_agent}
                 )
                 if user.is_locked():
                     raise serializers.ValidationError(
@@ -95,7 +103,8 @@ class StaffLoginSerializer(serializers.Serializer):
             performed_by=authenticated_user,
             target_entity="User",
             target_id=str(authenticated_user.id),
-            details={"username": username}
+            ip_address=ip_addr,
+            details={"username": username, "role": authenticated_user.role, "user_agent": user_agent}
         )
 
         attrs['user'] = authenticated_user

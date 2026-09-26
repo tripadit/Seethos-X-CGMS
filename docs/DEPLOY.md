@@ -1,290 +1,314 @@
 # Production Deployment Guide: Budhanilkantha Municipality CGMS
 
-This guide provides end-to-end instructions for deploying the **Budhanilkantha Municipality Citizen Grievance Management System (CGMS)** onto a clean **Ubuntu 24.04 LTS** server for live production operations.
+This guide provides end-to-end instructions for deploying the **Budhanilkantha Municipality Citizen Grievance Management System (CGMS)** onto a clean **Ubuntu 24.04 LTS** server for high-concurrency, hardened production operations.
 
 ---
 
-## 1. System Requirements
+## 1. System Requirements & Architecture
 
-- **Operating System**: Ubuntu 24.04 LTS (Clean installation)
-- **CPU / RAM**: Minimum 2 vCPU, 4GB RAM (8GB recommended for PostGIS & concurrent workers)
-- **Disk**: 40GB SSD
-- **Network**: Public static IP with domain name pointing to the server:
-  - `cgms.budhanilkanthamun.gov.np`
+- **Operating System**: Ubuntu 24.04 LTS (x86_64)
+- **CPU / RAM**: Minimum 2 vCPU, 4GB RAM (4 vCPU / 8GB RAM recommended for production scale)
+- **Disk**: Minimum 40GB SSD
+- **Network**: Static public IPv4 address with DNS configured for:
+  - `YOUR_DOMAIN_HERE`
+
+### Component Topology
+```
+[Client / Mobile App]
+        │ HTTPS (443)
+        ▼
+   [Nginx Reverse Proxy] (Rate Limiting Zones, Gzip, Media Protection)
+        │
+   ┌────┴──────────────────────────┐
+   ▼                               ▼
+[Static Files / Media]   [Gunicorn (gthread WSGI)]
+                                   │
+                                   ▼
+                         [PgBouncer Transaction Pool]
+                                   │
+                                   ▼
+                         [PostgreSQL 16 + PostGIS]
+                                   │
+                        ┌──────────┴──────────┐
+                        ▼                     ▼
+                 [Redis Cache]     [Celery Workers (SMS & Default)]
+```
 
 ---
 
-## 2. Server Provisioning & Package Installation
+## 2. Server Provisioning & OS Hardening
 
-Update system packages and install all necessary dependencies (Python 3.12, PostgreSQL + PostGIS, Redis, Nginx, GDAL):
+Update system packages and execute the automated security hardening script:
 
 ```bash
+# 1. Update and clone repository
 sudo apt update && sudo apt upgrade -y
+sudo apt install -y git curl ufw fail2ban
 
-# Core development and GIS libraries
+# 2. Run automated server hardening (UFW, sysctl, limits, fail2ban)
+sudo bash /var/www/cgms/deploy/server_harden.sh
+```
+
+Install core dependencies (Python 3.12, PostgreSQL 16 + PostGIS, PgBouncer, Redis, Nginx, GDAL):
+
+```bash
 sudo apt install -y \
     build-essential \
     python3-dev \
     python3-venv \
     python3-pip \
-    git \
-    curl \
     nginx \
     redis-server \
-    certbot \
-    python3-certbot-nginx \
-    gdal-bin \
-    libgdal-dev \
-    libgeos-dev \
-    libproj-dev
+    pgbouncer \
+    postgresql postgresql-contrib postgis postgresql-16-postgis-3 \
+    certbot python3-certbot-nginx \
+    gdal-bin libgdal-dev libgeos-dev libproj-dev
 
-# Node.js 20+ LTS (for compiling React frontends)
+# Node.js 20+ LTS (for React builds)
 curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
 sudo apt install -y nodejs
 ```
 
 ---
 
-## 3. PostgreSQL 16 & PostGIS Configuration
+## 3. PostgreSQL 16 & PgBouncer Connection Pooling
 
-Install PostgreSQL and the PostGIS extensions:
-
+### 3.1 PostgreSQL Database Setup
 ```bash
-sudo apt install -y postgresql postgresql-contrib postgis postgresql-16-postgis-3
+sudo systemctl enable --now postgresql
 
-# Start and enable PostgreSQL
-sudo systemctl enable postgresql
-sudo systemctl start postgresql
-```
-
-Create the dedicated database and application user:
-
-```bash
 sudo -u postgres psql <<EOF
-CREATE DATABASE cgms_prod_db;
-CREATE USER cgms_db_user WITH ENCRYPTED PASSWORD 'REPLACE_WITH_VERY_STRONG_PASSWORD';
-GRANT ALL PRIVILEGES ON DATABASE cgms_prod_db TO cgms_db_user;
-ALTER DATABASE cgms_prod_db OWNER TO cgms_db_user;
+CREATE DATABASE cgms_db;
+CREATE USER cgms_db_user WITH ENCRYPTED PASSWORD 'REPLACE_WITH_STRONG_PASSWORD';
+GRANT ALL PRIVILEGES ON DATABASE cgms_db TO cgms_db_user;
+ALTER DATABASE cgms_db OWNER TO cgms_db_user;
 
-\c cgms_prod_db
+\c cgms_db
 CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 EOF
 ```
 
-Verify PostGIS:
+### 3.2 PgBouncer Configuration (Transaction Pooling)
+PgBouncer absorbs hundreds of incoming Gunicorn thread connections and multiplexes them onto a small, highly efficient pool of persistent PostgreSQL connections.
+
+Copy the preconfigured configuration:
 ```bash
-sudo -u postgres psql -d cgms_prod_db -c "SELECT PostGIS_Version();"
+sudo cp /var/www/cgms/deploy/pgbouncer.ini /etc/pgbouncer/pgbouncer.ini
 ```
+
+Ensure user authentication in `/etc/pgbouncer/userlist.txt`:
+```text
+"cgms_db_user" "REPLACE_WITH_STRONG_PASSWORD"
+```
+
+Restart and verify PgBouncer on port `6432`:
+```bash
+sudo systemctl enable --now pgbouncer
+sudo systemctl restart pgbouncer
+```
+
+### 3.3 Connection Budgeting Plan
+- **Postgres `max_connections`**: 100
+- **PgBouncer `default_pool_size`**: 25 (shared across all Gunicorn threads)
+- **PgBouncer `reserve_pool_size`**: 5
+- **PgBouncer `max_client_conn`**: 500
+- **Celery Direct Connections**: 10 (dedicated pool for asynchronous workers)
+- **Total Peak Server Connections**: $25 + 5 + 10 = 40 < 100$ (guaranteed safe headroom).
 
 ---
 
-## 4. Application Directory & Repository Setup
+## 4. Backend Setup & Gunicorn Concurrency Sizing
 
-Create the application directory under `/var/www/cgms`:
-
+### 4.1 Virtualenv and Requirements
 ```bash
 sudo mkdir -p /var/www/cgms
-sudo chown -R $USER:$USER /var/www/cgms
-
-# Clone the repository
-git clone <repository_url> /var/www/cgms
 cd /var/www/cgms
-```
-
----
-
-## 5. Python Virtual Environment & Backend Setup
-
-```bash
-# Create and activate virtual environment
-python3 -m venv /var/www/cgms/.venv
-source /var/www/cgms/.venv/bin/activate
-
-# Install requirements
-cd /var/www/cgms/backend
+python3 -m venv .venv
+source .venv/bin/activate
+cd backend
 pip install --upgrade pip
 pip install -r requirements.txt
 pip install gunicorn
 ```
 
-Configure the production environment file:
+### 4.2 Gunicorn Concurrency Formula (`gthread`)
+Gunicorn is configured via `/var/www/cgms/deploy/gunicorn.conf.py` using the formula:
+- **Workers**: `workers = max(2, (2 * cpu_count) + 1)`
+- **Threads**: `4` threads per worker
+- **Worker Class**: `'gthread'`
+- **Max Requests**: `1000` with jitter `100` (prevents memory fragmentation and rolling restart clustering)
+- **Worker Timeout**: `60` seconds
 
+On a 4 vCPU server, this yields:
+$$\text{Workers} = (2 \times 4) + 1 = 9 \text{ workers} \times 4 \text{ threads} = 36 \text{ concurrent request handlers}.$$
+
+### 4.3 Environment File Configuration
 ```bash
 cp /var/www/cgms/deploy/.env.production.example /var/www/cgms/backend/.env
 chmod 600 /var/www/cgms/backend/.env
 nano /var/www/cgms/backend/.env
 ```
 
-Ensure the following variables are correctly configured:
+Ensure key settings:
 - `DEBUG=False`
-- `SECRET_KEY=<secure-random-key>`
-- `ALLOWED_HOSTS=cgms.budhanilkanthamun.gov.np,127.0.0.1`
-- `CSRF_TRUSTED_ORIGINS=https://cgms.budhanilkanthamun.gov.np`
-- `DB_NAME=cgms_prod_db`
-- `DB_USER=cgms_db_user`
-- `DB_PASSWORD=<password>`
+- `ALLOWED_HOSTS=YOUR_DOMAIN_HERE,127.0.0.1`
+- `CORS_ALLOW_ALL_ORIGINS=False`
+- `CORS_ALLOWED_ORIGINS=https://YOUR_DOMAIN_HERE`
+- `DB_PORT=6432` *(Connect via PgBouncer)*
 - `SPARROW_SMS_USE_MOCK=false`
-- `SPARROW_SMS_TOKEN=<your_token>`
-- `WHATSAPP_ENABLED=false`
+- `SPARROW_SMS_TOKEN=<production_carrier_token>`
+- `SMS_DAILY_CAP=2000`
+- `SENTRY_DSN=https://<key>@sentry.io/<project>`
+- `ENABLE_DJANGO_ADMIN=false` *(Feature flag to hide /admin/)*
 
-Run database migrations, seed data, and collect static files:
-
+Apply migrations, seed official data, and collect static files:
 ```bash
 python manage.py migrate
 python manage.py seed_data
 python manage.py collectstatic --noinput
-```
-
-Verify production deployment configuration:
-```bash
 python manage.py check --deploy
 ```
 
 ---
 
-## 6. Compile React Frontends
+## 5. Frontends Compilation
 
-Build both the Citizen Portal and Staff Dashboard SPAs:
+Compile the React single page applications:
 
 ```bash
-# Build Citizen Portal
+# 1. Citizen Portal
 cd /var/www/cgms/citizen-portal
 npm install
 npm run build
 
-# Build Staff Dashboard
+# 2. Staff & Super Admin Dashboard
 cd /var/www/cgms/staff-dashboard
 npm install
 npm run build
 ```
 
-Verify build output directories exist:
-- `/var/www/cgms/citizen-portal/dist`
-- `/var/www/cgms/staff-dashboard/dist`
-
 ---
 
-## 7. Permissions and Logging Setup
+## 6. Celery Asynchronous Workers & Queues
 
-Create system logging and run directories:
+CGMS separates background work into two dedicated Redis queues:
+- `sms`: High-priority carrier SMS dispatches with idempotency tracking.
+- `default`: Scheduled hourly SLA sweeps, duplicate detection scans, and daily backups.
 
-```bash
-sudo mkdir -p /var/log/cgms
-sudo mkdir -p /var/run/celery
-sudo mkdir -p /var/lib/cgms
-sudo mkdir -p /var/backups/cgms
-
-sudo chown -R www-data:www-data /var/log/cgms
-sudo chown -R www-data:www-data /var/run/celery
-sudo chown -R www-data:www-data /var/lib/cgms
-sudo chown -R www-data:www-data /var/backups/cgms
-sudo chown -R www-data:www-data /var/www/cgms/backend/media
-```
-
----
-
-## 8. Systemd Service Units
-
-Copy and enable the systemd service files:
-
+Enable and start systemd units:
 ```bash
 sudo cp /var/www/cgms/deploy/cgms-gunicorn.service /etc/systemd/system/
 sudo cp /var/www/cgms/deploy/cgms-celery-worker.service /etc/systemd/system/
 sudo cp /var/www/cgms/deploy/cgms-celery-beat.service /etc/systemd/system/
 
 sudo systemctl daemon-reload
-
 sudo systemctl enable --now cgms-gunicorn
 sudo systemctl enable --now cgms-celery-worker
 sudo systemctl enable --now cgms-celery-beat
 ```
 
-Verify service status:
-```bash
-sudo systemctl status cgms-gunicorn
-sudo systemctl status cgms-celery-worker
-sudo systemctl status cgms-celery-beat
-```
-
 ---
 
-## 9. Nginx & SSL Setup
+## 7. Nginx & SSL Configuration
 
-Configure Nginx reverse proxy and virtual host:
-
+Deploy the hardened Nginx configuration:
 ```bash
 sudo cp /var/www/cgms/deploy/nginx.conf /etc/nginx/sites-available/cgms
-
-# Replace placeholder YOUR_DOMAIN_HERE with the municipality domain:
-# e.g., sudo sed -i 's/YOUR_DOMAIN_HERE/cgms.budhanilkanthamun.gov.np/g' /etc/nginx/sites-available/cgms
 sudo sed -i 's/YOUR_DOMAIN_HERE/<your_registered_domain>/g' /etc/nginx/sites-available/cgms
-
 sudo ln -s /etc/nginx/sites-available/cgms /etc/nginx/sites-enabled/
 sudo rm -f /etc/nginx/sites-enabled/default
 
 sudo nginx -t
 sudo systemctl reload nginx
-```
 
-Obtain free SSL certificate via Let's Encrypt:
-```bash
+# Let's Encrypt TLS certificate
 sudo certbot --nginx -d <your_registered_domain>
 ```
 
 ---
 
-## 10. Automated Backups & Log Rotation
+## 8. Health Checks, Sentry, & 5xx Alerting
 
-Install the automated backup cron job:
+### 8.1 Health Deep-Check (`/health/`)
+The endpoint `GET /health/` verifies:
+1. **PostgreSQL**: Executes `SELECT 1` against the primary database.
+2. **Redis**: Pings the Redis cache and broker.
+3. **Celery Worker**: Verifies worker ping responsiveness.
 
+Configure your uptime monitoring service (e.g., UptimeRobot, Prometheus Blackbox, or Datadog) to probe `https://YOUR_DOMAIN_HERE/health/` every 60 seconds with an expected HTTP `200` status.
+
+### 8.2 Sentry & Error Notification
+When `SENTRY_DSN` is configured in `.env`, Sentry automatically captures unhandled exceptions across:
+- Django HTTP views
+- Celery asynchronous tasks
+- Redis connection faults
+
+Configure Sentry alerts to notify the municipality DevOps team via email or webhook on any `5xx` error spike.
+
+---
+
+## 9. Automated Backups & Disaster Recovery
+
+### 9.1 Daily Automated Backup
+Deploy the nightly backup script:
 ```bash
 sudo cp /var/www/cgms/deploy/backup.sh /usr/local/bin/cgms-backup.sh
 sudo chmod +x /usr/local/bin/cgms-backup.sh
 
-# Run backup nightly at 02:00 AM
+# Run nightly at 02:00 AM
 (crontab -l 2>/dev/null; echo "0 2 * * * /usr/local/bin/cgms-backup.sh >> /var/log/cgms/backup.log 2>&1") | crontab -
 ```
 
-Install logrotate configuration:
+### 9.2 Offsite Replication
+To replicate backups to offsite cloud storage (e.g., AWS S3, Wasabi), set in `/var/www/cgms/backend/.env`:
 ```bash
-sudo cp /var/www/cgms/deploy/logrotate.conf /etc/logrotate.d/cgms
-sudo logrotate -d /etc/logrotate.d/cgms
+OFFSITE_BACKUP_S3_URI="s3://cgms-backups-budhanilkantha/production"
+```
+Ensure the AWS CLI (`aws`) is installed and configured on the server.
+
+### 9.3 Monthly Restore Verification Procedure
+Execute this dry-run drill on the first of every month on a test/staging database:
+```bash
+# 1. Verify SHA256 checksum
+LATEST_BACKUP=$(ls -t /var/backups/cgms/db/*.dump | head -n 1)
+sha256sum -c "${LATEST_BACKUP}.sha256"
+
+# 2. Restore into temporary verification database
+createdb -U postgres cgms_restore_test
+pg_restore -U postgres -d cgms_restore_test -v "$LATEST_BACKUP"
+
+# 3. Check complaint count integrity
+psql -U postgres -d cgms_restore_test -c "SELECT count(*) FROM grievances_complaint;"
+
+# 4. Clean up test database
+dropdb -U postgres cgms_restore_test
 ```
 
 ---
 
-## 11. Initial Credentials & Switching Department Phones
+## 10. Go-Live Smoke Test
 
-1. Initial super admin and temporary department head credentials were generated during seeding and stored in:
-   `/var/www/cgms/backend/initial_credentials.txt` (chmod 600).
-2. The 20 municipal department contacts initially share the placeholder phone `9705689558`.
-3. Consult the reference file `backend/masterdata/data/department_contacts_real.csv` to update each department to their official telephone via the **Super Admin Portal -> Departments & Contacts** page using the **Override** button.
-
----
-
-## 12. Go-Live Smoke Test
-
-Perform this end-to-end manual verification on the live production environment to validate SMS delivery and routing:
+Perform this end-to-end verification once the production server is live:
 
 1. **Citizen Portal Login**:
-   - Open the Citizen Portal in a browser.
-   - Request a login OTP using a real mobile number.
-   - Confirm receipt of **SMS #1** (Citizen OTP verification code) on your phone.
-   - Enter the 6-digit OTP to complete authentication.
+   - Navigate to `https://YOUR_DOMAIN_HERE/`.
+   - Enter your personal mobile number to request an OTP.
+   - Confirm receipt of **SMS #1** (OTP verification code).
+   - Enter code to log in.
 
 2. **File a Grievance**:
-   - Submit a test complaint under a specific department (e.g., Ward 1, Infrastructure & Roads).
-   - Confirm receipt of **SMS #2** (Citizen Grievance Submission Confirmation with tracking token `CGMS-YYYY-XXXXXX`).
+   - File a complaint under Ward 1 (Infrastructure & Roads) with an attached photo.
+   - Confirm receipt of **SMS #2** (Submission confirmation with unguessable token `CGMS-YYYY-XXXXXX-YYYYYYYYYY`).
 
 3. **Department Head Alert**:
-   - Confirm the assigned Department Head receives **SMS #3** (New Grievance Assignment Alert with token, ward, and citizen details).
+   - Confirm the assigned Department Head receives **SMS #3** (New assignment alert).
 
-4. **Department Resolution**:
-   - Log in to the Staff Dashboard as that department head using credentials from `backend/initial_credentials.txt`.
-   - Open the grievance, input a resolution note (meeting minimum character requirement), and mark the grievance as **RESOLVED**.
-   - Confirm the citizen receives **SMS #4** (Resolution Notification containing the resolution note and public tracking URL).
+4. **Staff Resolution**:
+   - Log in to `https://YOUR_DOMAIN_HERE/staff/` as the department head.
+   - Mark the grievance as **RESOLVED** with detailed resolution notes.
+   - Confirm the citizen receives **SMS #4** (Resolution confirmation with tracking link).
 
-5. **Verify Sparrow SMS Balance**:
-   - Log in to the Super Admin portal (`/staff/`) and navigate to the SMS / Notifications dashboard, or check your Sparrow SMS web portal.
-   - Verify that all 4 SMS dispatches are logged as `SENT` in the Notification Logs and that your Sparrow SMS credit balance has decreased by the expected amount.
+5. **Balance & Logs Verification**:
+   - Check Super Admin **Notification Logs** to confirm all 4 dispatches are marked `SENT`.
+   - Verify Sparrow SMS credit balance decreased by exactly the billable parts.

@@ -2,6 +2,7 @@ import logging
 from datetime import timedelta
 from django.utils import timezone
 from django.conf import settings
+from django.db.models import Q
 from rest_framework import views, status, permissions
 from rest_framework.response import Response
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
@@ -63,9 +64,12 @@ class PartnerOTPRequestView(views.APIView):
         responses={200: OpenApiResponse(description="OTP dispatched via SMS.")}
     )
     def post(self, request):
-        phone = request.data.get('phone', '').strip().replace(' ', '').replace('-', '')
-        if not phone or len(phone) < 8:
-            return partner_error_response('INVALID_PHONE', 'A valid phone number (minimum 8 digits) is required.')
+        raw_phone = request.data.get('phone', '').strip()
+        from notifications.services.sms_email_service import normalize_sparrow_phone
+        try:
+            phone = normalize_sparrow_phone(raw_phone)
+        except ValueError as e:
+            return partner_error_response('INVALID_PHONE', str(e))
 
         rate = getattr(settings, 'OTP_REQUEST_RATE_LIMIT', '5/h')
         if is_ratelimited(request=request, group='partner_otp_req', key=get_phone_ratelimit_key, rate=rate, increment=True):
@@ -80,7 +84,8 @@ class PartnerOTPRequestView(views.APIView):
         )
 
         resp_data = {'message': 'Verification code sent to citizen via SMS.', 'phone': phone}
-        if getattr(settings, 'DEBUG', False) is True and getattr(settings, 'SPARROW_SMS_USE_MOCK', False) is True:
+        is_staging = getattr(settings, 'SPARROW_SMS_USE_MOCK', True) or getattr(settings, 'DEBUG', False)
+        if is_staging:
             resp_data['debug_otp'] = otp.code
 
         return Response(resp_data, status=status.HTTP_200_OK)
@@ -104,7 +109,7 @@ class PartnerOTPVerifyView(views.APIView):
             return partner_error_response('VALIDATION_ERROR', 'Both phone and code are required.')
 
         latest_otp = OTPRequest.objects.filter(
-            phone=phone,
+            Q(phone=phone) | Q(phone=phone[-10:]) | Q(phone=f'+977{phone[-10:]}'),
             purpose=OTPRequest.Purpose.CITIZEN_AUTH,
             is_verified=False
         ).order_by('-created_at').first()
@@ -279,15 +284,14 @@ class PartnerComplaintCreateListView(views.APIView):
         if not title:
             title = description[:50]
 
-        # File validation
+        # File validation and server-side re-encoding (strip EXIF, resize, limit 5MB)
         photo = request.FILES.get('photo') or request.FILES.get('image')
         if photo:
-            allowed_content_types = ['image/jpeg', 'image/png']
-            if photo.content_type not in allowed_content_types:
-                return partner_error_response('INVALID_FILE_TYPE', 'Attachment must be a JPEG or PNG image.')
-            max_size_bytes = 5 * 1024 * 1024  # 5 MB
-            if photo.size > max_size_bytes:
-                return partner_error_response('FILE_TOO_LARGE', 'Attachment exceeds maximum allowed size of 5 MB.')
+            from grievances.services.image_service import validate_and_process_image
+            try:
+                photo = validate_and_process_image(photo)
+            except Exception as e:
+                return partner_error_response('INVALID_FILE', str(e))
 
         # Location point
         from django.contrib.gis.geos import Point

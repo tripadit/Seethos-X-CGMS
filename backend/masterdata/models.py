@@ -170,10 +170,43 @@ class AuditLog(models.Model):
 
 
 class PartnerAPIKey(models.Model):
+    class KeyType(models.TextChoices):
+        SANDBOX = 'SANDBOX', 'Sandbox / Staging (cgms_test_)'
+        PRODUCTION = 'PRODUCTION', 'Production (cgms_live_)'
+
     name = models.CharField(max_length=150)
+    key_type = models.CharField(max_length=20, choices=KeyType.choices, default=KeyType.PRODUCTION)
     prefix = models.CharField(max_length=16, db_index=True)
     hashed_key = models.CharField(max_length=64, unique=True, db_index=True)
     is_active = models.BooleanField(default=True)
+    ip_allowlist = models.TextField(
+        blank=True,
+        default='',
+        help_text="Optional comma-separated IPv4/IPv6 addresses allowed to use this key."
+    )
+    rate_limit_per_minute = models.PositiveIntegerField(
+        default=60,
+        help_text="Maximum allowed requests per minute."
+    )
+    daily_quota = models.PositiveIntegerField(
+        default=5000,
+        help_text="Maximum allowed requests per day."
+    )
+
+    # Key rotation support
+    replaced_by = models.ForeignKey(
+        'self',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='previous_keys'
+    )
+    replacement_active_until = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When key is rotated, the old key remains valid until this timestamp (default 7 days)."
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     last_used_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
@@ -190,27 +223,57 @@ class PartnerAPIKey(models.Model):
         verbose_name_plural = 'Partner API Keys'
 
     def __str__(self):
-        return f"{self.name} ({self.prefix}...)"
+        return f"{self.name} [{self.key_type}] ({self.prefix}...)"
 
     @classmethod
-    def generate(cls, name: str, created_by=None) -> tuple['PartnerAPIKey', str]:
+    def generate(
+        cls,
+        name: str,
+        key_type: str = KeyType.SANDBOX,
+        created_by=None,
+        ip_allowlist: str = '',
+        rate_limit_per_minute: int = 60,
+        daily_quota: int = 5000
+    ) -> tuple['PartnerAPIKey', str]:
         import secrets
         import hashlib
-        # Format: cgms_live_ + 32 hex chars
+        # Format: cgms_test_ or cgms_live_ + 32 hex chars
+        prefix_str = "cgms_test_" if key_type == cls.KeyType.SANDBOX else "cgms_live_"
         random_part = secrets.token_hex(16)
-        raw_key = f"cgms_live_{random_part}"
-        prefix = raw_key[:14] # "cgms_live_" + 4 chars
+        raw_key = f"{prefix_str}{random_part}"
+        prefix = raw_key[:14]
         hashed_key = hashlib.sha256(raw_key.encode('utf-8')).hexdigest()
         instance = cls.objects.create(
             name=name,
+            key_type=key_type,
             prefix=prefix,
             hashed_key=hashed_key,
+            ip_allowlist=ip_allowlist,
+            rate_limit_per_minute=rate_limit_per_minute,
+            daily_quota=daily_quota,
             created_by=created_by,
             is_active=True
         )
         return instance, raw_key
 
     create_key = generate
+
+    def rotate(self, created_by=None) -> tuple['PartnerAPIKey', str]:
+        """Rotates key: creates replacement and keeps old key active for 7 days."""
+        from datetime import timedelta
+        from django.utils import timezone
+        new_key, raw_key = self.generate(
+            name=f"{self.name} (Rotated)",
+            key_type=self.key_type,
+            created_by=created_by or self.created_by,
+            ip_allowlist=self.ip_allowlist,
+            rate_limit_per_minute=self.rate_limit_per_minute,
+            daily_quota=self.daily_quota
+        )
+        self.replaced_by = new_key
+        self.replacement_active_until = timezone.now() + timedelta(days=7)
+        self.save(update_fields=['replaced_by', 'replacement_active_until'])
+        return new_key, raw_key
 
     @classmethod
     def verify(cls, raw_key: str) -> 'PartnerAPIKey | None':
@@ -220,8 +283,15 @@ class PartnerAPIKey(models.Model):
             return None
         hashed = hashlib.sha256(raw_key.strip().encode('utf-8')).hexdigest()
         key_obj = cls.objects.filter(hashed_key=hashed, is_active=True).first()
-        if key_obj:
-            key_obj.last_used_at = timezone.now()
-            key_obj.save(update_fields=['last_used_at'])
-            return key_obj
-        return None
+        if not key_obj:
+            return None
+
+        # Check if rotated key transition window has expired
+        if key_obj.replacement_active_until and timezone.now() > key_obj.replacement_active_until:
+            key_obj.is_active = False
+            key_obj.save(update_fields=['is_active'])
+            return None
+
+        key_obj.last_used_at = timezone.now()
+        key_obj.save(update_fields=['last_used_at'])
+        return key_obj

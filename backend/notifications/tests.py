@@ -1848,7 +1848,7 @@ class NotificationSafetyTests(TestCase):
     def test_01_sparrow_http_safety_guard_blocks_real_api_in_tests(self):
         import requests
         with self.assertRaises(RuntimeError) as ctx:
-            requests.get("https://api.sparrowsms.com/v2/sms/")
+            requests.get("https://api.sparrowsms.com/v2/sms/", timeout=5)
         self.assertIn("CRITICAL SAFETY GUARD", str(ctx.exception))
 
     # -------------------------------------------------------------
@@ -1909,8 +1909,8 @@ class NotificationSafetyTests(TestCase):
             WHATSAPP_APP_SECRET='sec',
             SPARROW_SMS_TOKEN='sp',
             SPARROW_SMS_FROM='CGMS',
-            PUBLIC_TRACKING_BASE_URL='https://cgms.budhanilkanthamun.gov.np',
-            STAFF_PORTAL_URL='https://cgms.budhanilkanthamun.gov.np/staff'
+            PUBLIC_TRACKING_BASE_URL='https://YOUR_DOMAIN_HERE',
+            STAFF_PORTAL_URL='https://YOUR_DOMAIN_HERE/staff'
         ):
             errors_valid = production_safety_check(None, force=True)
             self.assertEqual(len(errors_valid), 0)

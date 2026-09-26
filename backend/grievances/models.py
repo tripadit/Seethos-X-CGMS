@@ -19,8 +19,8 @@ class Complaint(models.Model):
         HIGH = 'HIGH', 'High'
         CRITICAL = 'CRITICAL', 'Critical'
 
-    # Human-readable tracking token
-    token = models.CharField(max_length=32, unique=True, db_index=True)
+    # Human-readable tracking token (with unguessable >=10-char random suffix)
+    token = models.CharField(max_length=64, unique=True, db_index=True)
     
     citizen = models.ForeignKey(
         'authentication.Citizen',
@@ -112,13 +112,13 @@ class Complaint(models.Model):
 
     # SLA 1: Resolution SLA (complaint assigned -> resolved)
     assigned_at = models.DateTimeField(null=True, blank=True)
-    resolution_deadline = models.DateTimeField(null=True, blank=True)
+    resolution_deadline = models.DateTimeField(null=True, blank=True, db_index=True)
     sla_reminder_sent = models.BooleanField(default=False, help_text="Sent 75% SLA reminder SMS to department head.")
     is_resolution_breached = models.BooleanField(default=False)
 
     # SLA 2: Department Head Reply SLA (department notified -> they respond)
     dept_notified_at = models.DateTimeField(null=True, blank=True)
-    reply_deadline = models.DateTimeField(null=True, blank=True)
+    reply_deadline = models.DateTimeField(null=True, blank=True, db_index=True)
     dept_replied_at = models.DateTimeField(null=True, blank=True)
     reply_reminder_count = models.PositiveIntegerField(default=0)
     last_reply_reminder_at = models.DateTimeField(null=True, blank=True)
@@ -136,6 +136,13 @@ class Complaint(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['status', '-created_at']),
+            models.Index(fields=['department', 'status']),
+            models.Index(fields=['resolution_deadline']),
+            models.Index(fields=['reply_deadline']),
+            models.Index(fields=['citizen', '-created_at']),
+        ]
 
     def save(self, *args, **kwargs):
         if not self.token:
@@ -147,10 +154,11 @@ class Complaint(models.Model):
 
     @classmethod
     def generate_token(cls) -> str:
-        # Generates a human-readable unique token e.g. CGMS-2026-A8K92F
+        # Generates an unguessable unique token with a >= 10-char random suffix e.g. CGMS-2026-A8K92F-B7X9M4Q1L2
         year = timezone.now().year
-        suffix = uuid.uuid4().hex[:6].upper()
-        return f"CGMS-{year}-{suffix}"
+        hex_prefix = uuid.uuid4().hex[:6].upper()
+        random_suffix = uuid.uuid4().hex[:10].upper()
+        return f"CGMS-{year}-{hex_prefix}-{random_suffix}"
 
     @property
     def latitude(self):

@@ -39,12 +39,39 @@ def normalize_sparrow_phone(phone: str) -> str:
     elif cleaned.startswith('0') and len(cleaned) == 11:
         cleaned = cleaned[1:]
 
-    # Nepali mobile numbers must be exactly 10 digits starting with 9
-    if not (len(cleaned) == 10 and cleaned.isdigit() and cleaned.startswith('9')):
+    # Nepali mobile numbers must be exactly 10 digits starting with 98 or 97
+    if not (len(cleaned) == 10 and cleaned.isdigit() and (cleaned.startswith('98') or cleaned.startswith('97'))):
         raise ValueError(
-            f"Invalid mobile format '{phone}'. Nepali mobile numbers must be exactly 10 digits starting with 9."
+            f"Invalid mobile format '{phone}'. Nepali mobile numbers must be exactly 10 digits starting with 98 or 97."
         )
     return cleaned
+
+
+from django.core.cache import cache
+from django.utils import timezone
+
+def get_daily_sms_count() -> int:
+    """Returns the total billable SMS parts dispatched today across all channels."""
+    today = timezone.now().strftime('%Y-%m-%d')
+    return cache.get(f"cgms_daily_sms_count_{today}", 0)
+
+
+def increment_daily_sms_count(parts: int = 1) -> int:
+    """Increments the daily SMS counter atomically in Redis."""
+    today = timezone.now().strftime('%Y-%m-%d')
+    key = f"cgms_daily_sms_count_{today}"
+    try:
+        return cache.incr(key, parts)
+    except Exception:
+        val = cache.get(key, 0) + parts
+        cache.set(key, val, timeout=86400 * 2)
+        return val
+
+
+def is_daily_cap_exceeded() -> bool:
+    """Checks whether the global daily SMS quota has been reached."""
+    cap = int(getattr(settings, 'SMS_DAILY_CAP', 2000))
+    return get_daily_sms_count() >= cap
 
 
 def calculate_sms_parts(text: str) -> int:
@@ -128,6 +155,42 @@ def send_sparrow_sms(
             'sms_parts': sms_parts
         }
 
+    # 2b. Global Daily SMS Cap Check
+    daily_cap = int(getattr(settings, 'SMS_DAILY_CAP', 2000))
+    is_critical = (
+        'OTP' in message_type or
+        message_type in ['CITIZEN_LOGIN_OTP', 'DEPT_PHONE_CONFIRM', 'SUPER_ADMIN_ESCALATION_ALERT']
+    )
+    if is_daily_cap_exceeded() and not is_critical:
+        logger.warning(
+            f"[Sparrow SMS Safety] DAILY_CAP_EXCEEDED: SMS to {clean_recipient} suppressed (daily cap: {daily_cap})."
+        )
+        today = timezone.now().strftime('%Y-%m-%d')
+        alert_key = f"cgms_sms_cap_alerted_{today}"
+        if not cache.get(alert_key):
+            cache.set(alert_key, True, timeout=86400)
+            super_admin_phone = getattr(settings, 'SUPER_ADMIN_PHONE', '9705689558')
+            logger.error(f"[SMS Daily Cap Alert] Alerting Super Admin {super_admin_phone} that daily SMS quota ({daily_cap}) has been reached!")
+            try:
+                send_sparrow_sms(
+                    recipient=super_admin_phone,
+                    message_type='SMS_DAILY_CAP_ALERT',
+                    content=f"URGENT: CGMS daily SMS limit ({daily_cap}) has been reached. Non-critical dispatches are paused."
+                )
+            except Exception as ex:
+                logger.error(f"Failed to alert super admin: {ex}")
+
+        return {
+            'success': False,
+            'channel': 'SMS',
+            'response_code': 429,
+            'status': 'blocked',
+            'reason': 'SMS_DAILY_CAP_EXCEEDED',
+            'error': f"Global daily SMS cap ({daily_cap}) reached. Non-critical dispatch suppressed.",
+            'mock': getattr(settings, 'SPARROW_SMS_USE_MOCK', True),
+            'sms_parts': sms_parts
+        }
+
     # 3. SMS Safety Check:
     # When SMS_ALLOWLIST is configured, SMS dispatches go ONLY to allowlisted numbers.
     raw_allowlist = getattr(settings, 'SMS_ALLOWLIST', [])
@@ -158,6 +221,7 @@ def send_sparrow_sms(
     # 4. Configurable Mock Mode (offline testing / CI without burning credits)
     if use_mock or not token:
         if getattr(settings, 'MOCK_SPARROW_SMS_SUCCESS', True):
+            increment_daily_sms_count(sms_parts)
             logger.info(f"[Sparrow SMS Mock Success] Dispatched SMS to {clean_recipient} ({sms_parts} parts)")
             return {
                 'success': True,

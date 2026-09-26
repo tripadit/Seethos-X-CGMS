@@ -163,13 +163,15 @@ class ComplaintDetailSerializer(serializers.ModelSerializer):
 
 
 class ComplaintTrackSerializer(serializers.ModelSerializer):
-    """Citizen-facing complaint tracking serializer."""
+    """
+    Public citizen-facing complaint tracking serializer.
+    Privacy-hardened: Strictly returns status, category, ward, dates, and department replies/notes.
+    Excludes citizen identity, phone number, photo attachments, and exact GPS location coordinates.
+    """
     category_name = serializers.CharField(source='category.name', read_only=True)
     department_name = serializers.CharField(source='department.name', read_only=True)
     ward_name = serializers.CharField(source='effective_ward.name', read_only=True)
     ward_number = serializers.IntegerField(source='effective_ward.number', read_only=True)
-    latitude = serializers.SerializerMethodField()
-    longitude = serializers.SerializerMethodField()
     replies = serializers.SerializerMethodField()
     can_reopen = serializers.SerializerMethodField()
     reopen_window_days_remaining = serializers.SerializerMethodField()
@@ -177,19 +179,11 @@ class ComplaintTrackSerializer(serializers.ModelSerializer):
     class Meta:
         model = Complaint
         fields = [
-            'token', 'title', 'description', 'category_name', 'department_name',
-            'status', 'priority', 'ward_number', 'ward_name', 'latitude', 'longitude',
-            'is_duplicate', 'created_at', 'resolved_at', 'closed_at', 'resolution_proof',
-            'resolution_notes', 'citizen_rating', 'citizen_feedback',
-            'replies', 'can_reopen', 'reopen_window_days_remaining',
-            'reopen_count', 'reopened_at'
+            'token', 'category_name', 'department_name', 'status',
+            'ward_number', 'ward_name', 'created_at', 'updated_at',
+            'resolved_at', 'closed_at', 'resolution_notes',
+            'replies', 'can_reopen', 'reopen_window_days_remaining'
         ]
-
-    def get_latitude(self, obj):
-        return obj.location.y if obj.location else None
-
-    def get_longitude(self, obj):
-        return obj.location.x if obj.location else None
 
     def get_can_reopen(self, obj):
         return obj.can_reopen()

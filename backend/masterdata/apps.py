@@ -24,3 +24,6 @@ class MasterdataConfig(AppConfig):
             if any(cmd in sys.argv for cmd in ['runserver', 'gunicorn', 'uvicorn']):
                 print(banner, file=sys.stderr)
             logger.warning("WARDS_ARE_PLACEHOLDER is Active. Illustrative bounding boxes in use.")
+
+        # Register cache invalidation signals
+        import masterdata.signals

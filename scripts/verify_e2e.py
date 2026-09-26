@@ -290,7 +290,27 @@ def verify_all():
             "password": test_admin_pass
         })
         assert admin_login.status_code == 200
-        admin_token = admin_login.json()["tokens"]["access"]
+        admin_data = admin_login.json()
+        if admin_data.get("requires_2fa_setup"):
+            import pyotp
+            totp = pyotp.TOTP(admin_data["totp_secret"])
+            verify_res = requests.post(f"{BASE_URL}/auth/2fa/verify/", json={
+                "temp_token": admin_data["temp_token"],
+                "totp_code": totp.now()
+            })
+            assert verify_res.status_code == 200
+            admin_token = verify_res.json()["tokens"]["access"]
+        elif admin_data.get("requires_2fa"):
+            import pyotp
+            totp = pyotp.TOTP(admin_user.totp_secret)
+            verify_res = requests.post(f"{BASE_URL}/auth/2fa/verify/", json={
+                "temp_token": admin_data["temp_token"],
+                "totp_code": totp.now()
+            })
+            assert verify_res.status_code == 200
+            admin_token = verify_res.json()["tokens"]["access"]
+        else:
+            admin_token = admin_data["tokens"]["access"]
         admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
         # Override Department Contact with explicit reason

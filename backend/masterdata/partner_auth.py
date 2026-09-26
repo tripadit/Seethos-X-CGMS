@@ -1,7 +1,9 @@
 import time
 import logging
-from rest_framework import permissions, authentication, exceptions
+from rest_framework import permissions, exceptions
+from django.conf import settings
 from django.core.cache import cache
+from django.utils import timezone
 from .models import PartnerAPIKey, AuditLog
 
 logger = logging.getLogger(__name__)
@@ -9,7 +11,12 @@ logger = logging.getLogger(__name__)
 class HasPartnerAPIKey(permissions.BasePermission):
     """
     Validates X-API-Key header against active PartnerAPIKey models.
-    Applies per-key rate limiting (60 requests/minute).
+    Enforces:
+    1. Environment Matching: cgms_test_ on staging/dev, cgms_live_ in production.
+    2. Per-key IP Allowlist (optional).
+    3. Per-key Rate Limiting (per-minute).
+    4. Per-key Daily Quota.
+    5. Key rotation grace period expiration.
     Logs partner API requests.
     """
     def has_permission(self, request, view):
@@ -27,29 +34,87 @@ class HasPartnerAPIKey(permissions.BasePermission):
             raise exceptions.AuthenticationFailed({
                 'error': {
                     'code': 'AUTHENTICATION_FAILED',
-                    'message': 'Invalid or revoked API key.'
+                    'message': 'Invalid, expired, or revoked API key.'
                 }
             })
 
-        # Rate limiting: 60 requests per 60 seconds
-        cache_key = f"partner_ratelimit_{key_obj.hashed_key[:16]}"
-        req_count = cache.get(cache_key, 0)
-        if req_count >= 60:
+        # 1. Environment Matching Check
+        is_staging = getattr(settings, 'SPARROW_SMS_USE_MOCK', True) or getattr(settings, 'DEBUG', False)
+        is_sandbox_key = key_obj.prefix.startswith('cgms_test_') or key_obj.key_type == PartnerAPIKey.KeyType.SANDBOX
+        is_live_key = key_obj.prefix.startswith('cgms_live_') or key_obj.key_type == PartnerAPIKey.KeyType.PRODUCTION
+
+        if is_staging and is_live_key and not is_sandbox_key:
+            raise exceptions.PermissionDenied({
+                'error': {
+                    'code': 'ENVIRONMENT_MISMATCH',
+                    'message': 'Production API key (cgms_live_*) cannot be used in a staging/sandbox environment. Please use a sandbox key (cgms_test_*).'
+                }
+            })
+        elif not is_staging and is_sandbox_key:
+            raise exceptions.PermissionDenied({
+                'error': {
+                    'code': 'ENVIRONMENT_MISMATCH',
+                    'message': 'Sandbox API key (cgms_test_*) cannot be used in a production environment. Please use a live key (cgms_live_*).'
+                }
+            })
+
+        # 2. IP Allowlist Check
+        client_ip = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', '')).split(',')[0].strip()
+        if key_obj.ip_allowlist:
+            allowed = [ip.strip() for ip in key_obj.ip_allowlist.split(',') if ip.strip()]
+            if allowed and client_ip not in allowed:
+                logger.warning(f"[Partner API Forbidden IP] IP {client_ip} rejected for key {key_obj.prefix}")
+                raise exceptions.PermissionDenied({
+                    'error': {
+                        'code': 'IP_NOT_ALLOWED',
+                        'message': f'Client IP {client_ip} is not in the authorized IP allowlist for this API key.'
+                    }
+                })
+
+        # 3. Per-minute Rate Limiting
+        current_minute = int(time.time() // 60)
+        min_cache_key = f"cgms_partner_min_{key_obj.id}_{current_minute}"
+        try:
+            req_min = cache.incr(min_cache_key)
+        except Exception:
+            req_min = cache.get(min_cache_key, 0) + 1
+            cache.set(min_cache_key, req_min, timeout=120)
+
+        if req_min > key_obj.rate_limit_per_minute:
             raise exceptions.Throttled(
                 wait=60,
                 detail={
                     'error': {
                         'code': 'RATE_LIMIT_EXCEEDED',
-                        'message': 'Partner API rate limit exceeded (maximum 60 requests per minute).'
+                        'message': f'Partner API rate limit exceeded ({key_obj.rate_limit_per_minute} req/min).'
                     }
                 }
             )
-        cache.set(cache_key, req_count + 1, timeout=60)
+
+        # 4. Daily Quota Check
+        day_str = timezone.now().strftime('%Y%m%d')
+        day_cache_key = f"cgms_partner_day_{key_obj.id}_{day_str}"
+        try:
+            req_day = cache.incr(day_cache_key)
+        except Exception:
+            req_day = cache.get(day_cache_key, 0) + 1
+            cache.set(day_cache_key, req_day, timeout=86400 * 2)
+
+        if req_day > key_obj.daily_quota:
+            raise exceptions.Throttled(
+                wait=3600,
+                detail={
+                    'error': {
+                        'code': 'QUOTA_EXCEEDED',
+                        'message': f'Partner API daily quota exceeded ({key_obj.daily_quota} req/day).'
+                    }
+                }
+            )
 
         # Attach key to request for view access
         request.partner_key = key_obj
 
-        # Log partner call
+        # Log partner call in AuditLog
         AuditLog.objects.create(
             action=AuditLog.Action.API_KEY_ACTION,
             target_entity="PartnerAPI",
@@ -58,7 +123,8 @@ class HasPartnerAPIKey(permissions.BasePermission):
                 'path': request.path,
                 'method': request.method,
                 'key_name': key_obj.name,
-                'ip': request.META.get('REMOTE_ADDR')
+                'key_type': key_obj.key_type,
+                'ip': client_ip
             }
         )
 

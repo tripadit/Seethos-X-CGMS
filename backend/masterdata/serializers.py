@@ -72,12 +72,24 @@ class AuditLogSerializer(serializers.ModelSerializer):
 
 class PartnerAPIKeySerializer(serializers.ModelSerializer):
     created_by_username = serializers.CharField(source='created_by.username', read_only=True)
+    requests_today = serializers.SerializerMethodField()
 
     class Meta:
         model = PartnerAPIKey
         fields = [
-            'id', 'name', 'prefix', 'is_active', 'created_at', 'last_used_at',
-            'created_by', 'created_by_username'
+            'id', 'name', 'key_type', 'prefix', 'is_active', 'ip_allowlist',
+            'rate_limit_per_minute', 'daily_quota', 'replaced_by',
+            'replacement_active_until', 'created_at', 'last_used_at',
+            'created_by', 'created_by_username', 'requests_today'
         ]
-        read_only_fields = ['id', 'prefix', 'created_at', 'last_used_at', 'created_by', 'created_by_username']
+        read_only_fields = [
+            'id', 'prefix', 'replaced_by', 'replacement_active_until',
+            'created_at', 'last_used_at', 'created_by', 'created_by_username', 'requests_today'
+        ]
+
+    def get_requests_today(self, obj):
+        from django.core.cache import cache
+        from django.utils import timezone
+        day_str = timezone.now().strftime('%Y%m%d')
+        return cache.get(f"cgms_partner_day_{obj.id}_{day_str}", 0)
 

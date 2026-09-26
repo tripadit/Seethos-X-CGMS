@@ -10,6 +10,7 @@ WorkingDirectory=/var/www/cgms/backend
 EnvironmentFile=/var/www/cgms/backend/.env
 ExecStart=/var/www/cgms/.venv/bin/celery multi start worker \
     -A cgms_project \
+    -Q default,sms,celery \
     --pidfile=/var/run/celery/%n.pid \
     --logfile=/var/log/cgms/celery_worker.log \
     --loglevel=INFO \
@@ -18,6 +19,7 @@ ExecStop=/var/www/cgms/.venv/bin/celery multi stopwait worker \
     --pidfile=/var/run/celery/%n.pid
 ExecReload=/var/www/cgms/.venv/bin/celery multi restart worker \
     -A cgms_project \
+    -Q default,sms,celery \
     --pidfile=/var/run/celery/%n.pid \
     --logfile=/var/log/cgms/celery_worker.log \
     --loglevel=INFO

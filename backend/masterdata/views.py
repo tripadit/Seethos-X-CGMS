@@ -17,6 +17,7 @@ from .serializers import (
     AuditLogSerializer,
     PartnerAPIKeySerializer
 )
+from django.core.cache import cache
 from authentication.permissions import IsSuperAdminUser
 from authentication.models import OTPRequest
 from notifications.tasks import send_notification_task
@@ -27,12 +28,23 @@ class ConfigStatusView(views.APIView):
 
     @extend_schema(tags=['Masterdata'])
     def get(self, request):
-        return Response({
-            'wards_are_placeholder': getattr(settings, 'WARDS_ARE_PLACEHOLDER', True),
-            'system_name': 'Budhanilkantha Municipality CGMS',
-            'whatsapp_enabled': getattr(settings, 'WHATSAPP_ENABLED', False),
-            'sparrow_sms_use_mock': getattr(settings, 'SPARROW_SMS_USE_MOCK', True),
-        })
+        from notifications.services.sms_email_service import is_daily_cap_exceeded, get_daily_sms_count
+        cached = cache.get('cgms_cache_public_config')
+        if cached is None:
+            cached = {
+                'wards_are_placeholder': getattr(settings, 'WARDS_ARE_PLACEHOLDER', True),
+                'system_name': 'Budhanilkantha Municipality CGMS',
+                'whatsapp_enabled': getattr(settings, 'WHATSAPP_ENABLED', False),
+                'sparrow_sms_use_mock': getattr(settings, 'SPARROW_SMS_USE_MOCK', True),
+                'sms_daily_cap': getattr(settings, 'SMS_DAILY_CAP', 2000),
+            }
+            cache.set('cgms_cache_public_config', cached, timeout=86400)
+
+        # Merge dynamic runtime state with cached config
+        result = dict(cached)
+        result['sms_daily_cap_exceeded'] = is_daily_cap_exceeded()
+        result['sms_daily_count'] = get_daily_sms_count()
+        return Response(result)
 
 class WardListView(generics.ListAPIView):
     """Lists all municipal wards with boundary polygons."""
@@ -55,6 +67,14 @@ class CategoryViewSet(viewsets.ModelViewSet):
             return [permissions.AllowAny()]
         return [IsSuperAdminUser()]
 
+    def list(self, request, *args, **kwargs):
+        cached = cache.get('cgms_cache_categories_list')
+        if cached is not None:
+            return Response(cached)
+        response = super().list(request, *args, **kwargs)
+        cache.set('cgms_cache_categories_list', response.data, timeout=86400)
+        return response
+
 
 class DepartmentViewSet(viewsets.ModelViewSet):
     """
@@ -68,6 +88,14 @@ class DepartmentViewSet(viewsets.ModelViewSet):
         if self.action in ['list', 'retrieve']:
             return [permissions.IsAuthenticated()]
         return [IsSuperAdminUser()]
+
+    def list(self, request, *args, **kwargs):
+        cached = cache.get('cgms_cache_departments_list')
+        if cached is not None:
+            return Response(cached)
+        response = super().list(request, *args, **kwargs)
+        cache.set('cgms_cache_departments_list', response.data, timeout=86400)
+        return response
 
     @extend_schema(
         tags=['Masterdata'],
@@ -418,21 +446,60 @@ class PartnerAPIKeyViewSet(viewsets.ModelViewSet):
         name = request.data.get('name', '').strip()
         if not name:
             return Response({'error': 'A descriptive integration name is required.'}, status=status.HTTP_400_BAD_REQUEST)
+        key_type = request.data.get('key_type', 'PRODUCTION').upper()
+        if key_type not in ['SANDBOX', 'PRODUCTION']:
+            key_type = 'PRODUCTION'
+        ip_allowlist = request.data.get('ip_allowlist', '').strip()
+        try:
+            rate_limit = int(request.data.get('rate_limit_per_minute', 60))
+            daily_quota = int(request.data.get('daily_quota', 5000))
+        except (ValueError, TypeError):
+            rate_limit = 60
+            daily_quota = 5000
+
         from .models import PartnerAPIKey, AuditLog
-        key_obj, raw_key = PartnerAPIKey.generate(name=name, created_by=request.user)
+        key_obj, raw_key = PartnerAPIKey.generate(
+            name=name,
+            key_type=key_type,
+            created_by=request.user,
+            ip_allowlist=ip_allowlist,
+            rate_limit_per_minute=rate_limit,
+            daily_quota=daily_quota
+        )
 
         AuditLog.objects.create(
             action=AuditLog.Action.API_KEY_ACTION,
             performed_by=request.user,
             target_entity="PartnerAPIKey",
             target_id=key_obj.prefix,
-            details={'action': 'create_key', 'name': name}
+            details={'action': 'create_key', 'name': name, 'type': key_type}
         )
 
         serializer = self.get_serializer(key_obj)
         data = serializer.data
         data['raw_key'] = raw_key
         data['warning'] = 'Store this raw key securely. It will NEVER be shown again!'
+        return Response(data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'], url_path='rotate')
+    def rotate(self, request, pk=None):
+        """Rotates key: creates replacement and keeps old key active for 7 days."""
+        key_obj = self.get_object()
+        new_key, raw_key = key_obj.rotate(created_by=request.user)
+
+        from .models import AuditLog
+        AuditLog.objects.create(
+            action=AuditLog.Action.API_KEY_ACTION,
+            performed_by=request.user,
+            target_entity="PartnerAPIKey",
+            target_id=new_key.prefix,
+            details={'action': 'rotate_key', 'original_prefix': key_obj.prefix, 'new_prefix': new_key.prefix}
+        )
+
+        serializer = self.get_serializer(new_key)
+        data = serializer.data
+        data['raw_key'] = raw_key
+        data['message'] = "API key rotated successfully. The previous key will remain valid for 7 days during migration."
         return Response(data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'], url_path='revoke')

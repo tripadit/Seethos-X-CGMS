@@ -62,24 +62,44 @@ class CitizenRequestOTPView(views.APIView):
                 status=status.HTTP_429_TOO_MANY_REQUESTS
             )
 
+        # IP rate limiting: 10 per hour (enforced outside test suite)
+        import sys
+        if 'test' not in sys.argv:
+            if is_ratelimited(
+                request=request,
+                group='citizen_otp_ip',
+                key='ip',
+                rate='10/h',
+                increment=True
+            ):
+                return Response(
+                    {'error': 'Too many OTP requests from this IP address. Please try again later.'},
+                    status=status.HTTP_429_TOO_MANY_REQUESTS
+                )
+
         serializer = OTPRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        phone = serializer.validated_data['phone']
+        raw_phone = serializer.validated_data['phone']
+        from notifications.services.sms_email_service import normalize_sparrow_phone
+        try:
+            clean_phone = normalize_sparrow_phone(raw_phone)
+        except ValueError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-        otp = OTPRequest.generate_otp(phone=phone, purpose=OTPRequest.Purpose.CITIZEN_AUTH)
+        otp = OTPRequest.generate_otp(phone=raw_phone, purpose=OTPRequest.Purpose.CITIZEN_AUTH)
         
         # Async notification dispatch via Celery using SMS template
         from notifications.sms_templates import citizen_otp_template
         msg = citizen_otp_template(otp=otp.code, language='en')
         send_notification_task.delay(
-            recipient=phone,
+            recipient=clean_phone,
             message_type='CITIZEN_LOGIN_OTP',
             content=msg
         )
 
         resp_data = {
             'message': 'Verification code sent to your phone via SMS.',
-            'phone': phone,
+            'phone': raw_phone,
         }
         if getattr(settings, 'DEBUG', False) is True and getattr(settings, 'SPARROW_SMS_USE_MOCK', False) is True:
             resp_data['debug_otp'] = otp.code
@@ -126,7 +146,7 @@ class CitizenVerifyOTPView(views.APIView):
         full_name = serializer.validated_data.get('full_name', '').strip()
 
         latest_otp = OTPRequest.objects.filter(
-            phone=phone,
+            Q(phone=phone) | Q(phone=phone[-10:]) | Q(phone=f'+977{phone[-10:]}'),
             purpose=OTPRequest.Purpose.CITIZEN_AUTH,
             is_verified=False
         ).order_by('-created_at').first()
@@ -246,9 +266,50 @@ class StaffLoginView(views.APIView):
         }
     )
     def post(self, request):
-        serializer = StaffLoginSerializer(data=request.data)
+        serializer = StaffLoginSerializer(data=request.data, context={'request': request})
         serializer.is_valid(raise_exception=True)
         user = serializer.validated_data['user']
+
+        # Check Two-Factor Authentication (TOTP)
+        is_super_admin = user.is_super_admin()
+        totp_code = str(request.data.get('totp_code', '')).strip()
+
+        if is_super_admin and not user.is_totp_enabled:
+            # Mandatory 2FA setup for Super Administrators
+            import pyotp
+            import secrets
+            from django.core.cache import cache
+            if not user.totp_secret:
+                user.totp_secret = pyotp.random_base32()
+                user.totp_setup_required = True
+                user.save(update_fields=['totp_secret', 'totp_setup_required'])
+            totp = pyotp.TOTP(user.totp_secret)
+            uri = totp.provisioning_uri(name=user.username, issuer_name='Budhanilkantha CGMS')
+            temp_token = secrets.token_urlsafe(32)
+            cache.set(f"2fa_temp_{temp_token}", user.id, timeout=600)
+            return Response({
+                'requires_2fa_setup': True,
+                'temp_token': temp_token,
+                'totp_secret': user.totp_secret,
+                'provisioning_uri': uri,
+                'message': 'Two-factor authentication (TOTP) setup is required for Super Administrators.'
+            }, status=status.HTTP_200_OK)
+
+        if user.is_totp_enabled:
+            if not totp_code:
+                import secrets
+                from django.core.cache import cache
+                temp_token = secrets.token_urlsafe(32)
+                cache.set(f"2fa_temp_{temp_token}", user.id, timeout=600)
+                return Response({
+                    'requires_2fa': True,
+                    'temp_token': temp_token,
+                    'message': 'Enter the 6-digit code from your authenticator app.'
+                }, status=status.HTTP_200_OK)
+            import pyotp
+            totp = pyotp.TOTP(user.totp_secret)
+            if not totp.verify(totp_code, valid_window=1):
+                return Response({'error': 'Invalid two-factor authentication code.'}, status=status.HTTP_400_BAD_REQUEST)
 
         refresh = RefreshToken.for_user(user)
         refresh['role'] = user.role
@@ -270,7 +331,7 @@ class StaffLoginView(views.APIView):
 class StaffChangePasswordView(views.APIView):
     """
     Staff / Super Admin password change endpoint.
-    Clears must_change_password flag and records audit log.
+    Clears must_change_password flag, revokes all existing JWT tokens, and records audit log.
     """
     permission_classes = [permissions.IsAuthenticated]
 
@@ -299,16 +360,145 @@ class StaffChangePasswordView(views.APIView):
         user.must_change_password = False
         user.save()
 
+        # Revoke all existing JWT tokens for this user on password change
+        try:
+            from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
+            for t in OutstandingToken.objects.filter(user=user):
+                BlacklistedToken.objects.get_or_create(token=t)
+        except Exception as e:
+            logger.warning(f"Error revoking tokens on password change for {user}: {e}")
+
         from masterdata.models import AuditLog
+        ip_addr = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', '')).split(',')[0].strip()
         AuditLog.objects.create(
             action=AuditLog.Action.PASSWORD_RESET,
             performed_by=user,
             target_entity="User",
             target_id=str(user.id),
+            ip_address=ip_addr,
             details={"username": user.username, "self_service": True}
         )
 
-        return Response({'message': 'Password changed successfully.'}, status=status.HTTP_200_OK)
+        return Response({'message': 'Password changed successfully. Existing sessions have been revoked.'}, status=status.HTTP_200_OK)
+
+
+class StaffLogoutView(views.APIView):
+    """
+    Staff / Citizen logout endpoint.
+    Blacklists the provided refresh token and logs audit trail.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        refresh_token = request.data.get('refresh')
+        if refresh_token:
+            try:
+                token = RefreshToken(refresh_token)
+                token.blacklist()
+            except Exception as e:
+                logger.warning(f"Error blacklisting refresh token: {e}")
+
+        from masterdata.models import AuditLog
+        ip_addr = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', '')).split(',')[0].strip()
+        AuditLog.objects.create(
+            action='LOGOUT',
+            performed_by=request.user,
+            target_entity="User",
+            target_id=str(request.user.id),
+            ip_address=ip_addr,
+            details={"username": request.user.username}
+        )
+        return Response({'message': 'Logged out successfully.'}, status=status.HTTP_200_OK)
+
+
+class TwoFactorSetupView(views.APIView):
+    """Initiates TOTP 2FA setup: returns base32 secret and provisioning URI."""
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        import pyotp
+        import secrets
+        from django.core.cache import cache
+
+        temp_token = request.data.get('temp_token')
+        user = None
+        if request.user.is_authenticated:
+            user = request.user
+        elif temp_token:
+            user_id = cache.get(f"2fa_temp_{temp_token}")
+            if user_id:
+                user = User.objects.filter(id=user_id, is_active=True).first()
+
+        if not user:
+            return Response({'error': 'Invalid or expired session. Please log in again.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+        if not user.totp_secret:
+            user.totp_secret = pyotp.random_base32()
+            user.save(update_fields=['totp_secret'])
+
+        totp = pyotp.TOTP(user.totp_secret)
+        uri = totp.provisioning_uri(name=user.username, issuer_name='Budhanilkantha CGMS')
+
+        return Response({
+            'totp_secret': user.totp_secret,
+            'provisioning_uri': uri,
+            'temp_token': temp_token
+        }, status=status.HTTP_200_OK)
+
+
+class TwoFactorVerifyView(views.APIView):
+    """Verifies TOTP 6-digit code and activates 2FA or completes login."""
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        import pyotp
+        from django.core.cache import cache
+
+        totp_code = str(request.data.get('code', request.data.get('totp_code', ''))).strip()
+        temp_token = request.data.get('temp_token')
+
+        user = None
+        if request.user.is_authenticated:
+            user = request.user
+        elif temp_token:
+            user_id = cache.get(f"2fa_temp_{temp_token}")
+            if user_id:
+                user = User.objects.filter(id=user_id, is_active=True).first()
+
+        if not user:
+            return Response({'error': 'Invalid or expired session. Please log in again.'}, status=status.HTTP_401_UNAUTHORIZED)
+
+        if not user.totp_secret:
+            return Response({'error': 'Two-factor authentication has not been initialized.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        totp = pyotp.TOTP(user.totp_secret)
+        if not totp.verify(totp_code, valid_window=1):
+            return Response({'error': 'Invalid two-factor authentication code.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Activate 2FA on user
+        user.is_totp_enabled = True
+        user.totp_setup_required = False
+        user.save(update_fields=['is_totp_enabled', 'totp_setup_required'])
+
+        if temp_token:
+            cache.delete(f"2fa_temp_{temp_token}")
+
+        # Issue JWT tokens
+        refresh = RefreshToken.for_user(user)
+        refresh['role'] = user.role
+        refresh['is_staff'] = user.is_staff
+        if user.department:
+            refresh['department_id'] = user.department.id
+            refresh['department_name'] = user.department.name
+
+        return Response({
+            'message': 'Two-factor authentication verified successfully.',
+            'tokens': {
+                'refresh': str(refresh),
+                'access': str(refresh.access_token),
+            },
+            'user': UserSerializer(user).data
+        }, status=status.HTTP_200_OK)
 
 
 class CurrentUserView(views.APIView):

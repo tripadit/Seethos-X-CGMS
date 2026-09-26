@@ -7,10 +7,12 @@ from drf_spectacular.views import (
     SpectacularSwaggerView,
     SpectacularRedocView
 )
-from cgms_project.views import config_status_view
+from cgms_project.views import config_status_view, health_check_view
 
 urlpatterns = [
-    path('admin/', admin.site.urls),
+    # Health checks
+    path('health/', health_check_view, name='health-check'),
+    path('api/v1/health/', health_check_view, name='api-health-check'),
 
     # Runtime configuration status for E2E and health checks
     path('api/v1/config-status/', config_status_view, name='config-status'),
@@ -33,6 +35,10 @@ urlpatterns = [
     path('api/redoc/', SpectacularRedocView.as_view(url_name='schema'), name='redoc'),
 ]
 
+if getattr(settings, 'ENABLE_DJANGO_ADMIN', False):
+    urlpatterns.insert(0, path('admin/', admin.site.urls))
+
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
     urlpatterns += static(settings.STATIC_URL, document_root=settings.STATIC_ROOT)
+

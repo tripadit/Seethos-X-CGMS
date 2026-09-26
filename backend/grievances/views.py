@@ -108,6 +108,12 @@ class ComplaintSubmitView(generics.CreateAPIView):
         token = Complaint.generate_token()
         is_duplicate = primary_complaint is not None
 
+        raw_image = data.get('image')
+        processed_image = None
+        if raw_image:
+            from .services.image_service import validate_and_process_image
+            processed_image = validate_and_process_image(raw_image)
+
         complaint = Complaint.objects.create(
             token=token,
             citizen=citizen,
@@ -125,7 +131,7 @@ class ComplaintSubmitView(generics.CreateAPIView):
             manual_review_reason=manual_review_reason,
             is_duplicate=is_duplicate,
             language=data.get('language') or getattr(citizen, 'preferred_language', 'en'),
-            image=data.get('image'),
+            image=processed_image,
             voice_note=data.get('voice_note'),
             assigned_at=None if is_duplicate else routing_info['assigned_at'],
             resolution_deadline=None if is_duplicate else routing_info['resolution_deadline'],
@@ -217,13 +223,21 @@ class ComplaintSubmitView(generics.CreateAPIView):
         }, status=status.HTTP_201_CREATED)
 
 
+from rest_framework.throttling import AnonRateThrottle
+
+class ComplaintTrackThrottle(AnonRateThrottle):
+    rate = '30/minute'
+    scope = 'tracking'
+
 class ComplaintTrackView(generics.RetrieveAPIView):
     """
     Public citizen tracking endpoint.
-    Retrieves full grievance status timeline and replies by human-readable token.
+    Retrieves status timeline and department replies by human-readable token.
+    Rate-limited to 30 requests per minute per IP.
     """
     serializer_class = ComplaintTrackSerializer
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [ComplaintTrackThrottle]
     lookup_field = 'token'
     queryset = Complaint.objects.select_related('category', 'department', 'effective_ward').prefetch_related('replies')
 
@@ -231,6 +245,7 @@ class ComplaintTrackView(generics.RetrieveAPIView):
 class ComplaintReopenView(generics.GenericAPIView):
     """
     Citizen reopens a Resolved complaint within the configurable window (default 7 days).
+    Enforces IDOR ownership check when authenticated.
     """
     permission_classes = [permissions.AllowAny]
     serializer_class = ComplaintReopenSerializer
@@ -242,6 +257,13 @@ class ComplaintReopenView(generics.GenericAPIView):
     )
     def post(self, request, token):
         complaint = generics.get_object_or_404(Complaint, token=token)
+        # IDOR check: citizen can only reopen their own complaint
+        if request.user.is_authenticated and hasattr(request.user, 'citizen_profile'):
+            if complaint.citizen != request.user.citizen_profile:
+                return Response(
+                    {'error': "You do not have permission to reopen another citizen's complaint."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         reason = serializer.validated_data['reason']
@@ -317,6 +339,13 @@ class ComplaintFeedbackView(generics.GenericAPIView):
     )
     def post(self, request, token):
         complaint = generics.get_object_or_404(Complaint, token=token)
+        # IDOR check: citizen can only submit feedback for their own complaint
+        if request.user.is_authenticated and hasattr(request.user, 'citizen_profile'):
+            if complaint.citizen != request.user.citizen_profile:
+                return Response(
+                    {'error': "You do not have permission to submit feedback for another citizen's complaint."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -342,11 +371,21 @@ class ComplaintViewSet(viewsets.ModelViewSet):
             return ComplaintListSerializer
         return ComplaintDetailSerializer
 
+    def get_object(self):
+        obj = super().get_object()
+        user = self.request.user
+        if user.is_dept_head() and obj.department != user.department:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("You do not have permission to access complaints belonging to other departments.")
+        return obj
+
     def get_queryset(self):
         user = self.request.user
         qs = Complaint.objects.select_related(
             'category', 'department', 'effective_ward', 'citizen'
-        ).prefetch_related('replies', 'reassignment_history', 'escalations', 'linked_duplicates')
+        )
+        if self.action not in ['list']:
+            qs = qs.prefetch_related('replies', 'reassignment_history', 'escalations', 'linked_duplicates')
 
         # RBAC Queryset Enforcement
         if user.is_dept_head():
@@ -440,7 +479,8 @@ class ComplaintViewSet(viewsets.ModelViewSet):
         if res_notes:
             complaint.resolution_notes = res_notes
         if res_proof:
-            complaint.resolution_proof = res_proof
+            from .services.image_service import validate_and_process_image
+            complaint.resolution_proof = validate_and_process_image(res_proof)
 
         if new_status == Complaint.Status.RESOLVED:
             complaint.resolved_at = timezone.now()

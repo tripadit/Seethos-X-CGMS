@@ -10,15 +10,33 @@ from .services.sms_email_service import send_sparrow_sms, send_sms_fallback, cal
 logger = logging.getLogger(__name__)
 
 @shared_task(name='notifications.tasks.send_notification_task')
-def send_notification_task(recipient: str, message_type: str, content: str, complaint_id: int = None):
+def send_notification_task(recipient: str, message_type: str, content: str, complaint_id: int = None, idempotency_key: str = None):
     """
     Asynchronously dispatches a notification.
+    Idempotent: A retry must never send duplicate SMS (unique key per notification).
     Per core design rule:
     1. OTP messages (login & dept phone change) route directly through Sparrow SMS.
     2. Other messages attempt WhatsApp first.
     3. If WhatsApp reports failure, triggers Sparrow SMS fallback.
     4. Logs every attempt, channel, status, sms_parts, and Sparrow response code into NotificationLog.
     """
+    import hashlib
+    from django.core.cache import cache
+
+    # Compute idempotency key if not explicitly supplied
+    if not idempotency_key:
+        raw_key = f"{recipient}_{message_type}_{complaint_id}_{content}"
+        idempotency_key = hashlib.sha256(raw_key.encode('utf-8')).hexdigest()[:32]
+
+    # Idempotency check: if key was processed in the last 24 hours, suppress duplicate dispatch
+    cache_key = f"cgms_sms_idem_{idempotency_key}"
+    if cache.get(cache_key):
+        logger.warning(f"[Celery Task Idempotent Skip] SMS already dispatched for key: {idempotency_key}. Suppressing duplicate.")
+        return {'status': 'SKIPPED_DUPLICATE', 'channel': 'SMS', 'idempotency_key': idempotency_key}
+
+    # Mark idempotency key in cache
+    cache.set(cache_key, True, timeout=86400)
+
     from grievances.models import Complaint, OutboundWhatsAppMessage
     complaint = None
     if complaint_id:
