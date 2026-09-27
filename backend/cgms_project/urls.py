@@ -7,9 +7,14 @@ from drf_spectacular.views import (
     SpectacularSwaggerView,
     SpectacularRedocView
 )
+from django.views.generic import RedirectView
 from cgms_project.views import config_status_view, health_check_view
 
 urlpatterns = [
+    # Short tracking URL redirect: /t/<token> -> /track/<token>
+    path('t/<str:token>/', RedirectView.as_view(url='/track/%(token)s', permanent=False), name='short-track-redirect-slash'),
+    path('t/<str:token>', RedirectView.as_view(url='/track/%(token)s', permanent=False), name='short-track-redirect'),
+
     # Health checks
     path('health/', health_check_view, name='health-check'),
     path('api/v1/health/', health_check_view, name='api-health-check'),

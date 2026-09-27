@@ -12,6 +12,7 @@ function CitizenApp() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
 
   useEffect(() => {
+    // 1. Restore citizen session if present
     const storedCitizen = localStorage.getItem('cgms_citizen_profile');
     if (storedCitizen) {
       try {
@@ -19,6 +20,14 @@ function CitizenApp() {
       } catch (e) {
         localStorage.removeItem('cgms_citizen_profile');
       }
+    }
+
+    // 2. Direct deep-link routing: /t/<token> or /track/<token>
+    const path = window.location.pathname;
+    const match = path.match(/^\/(?:t|track)\/([^/]+)/);
+    if (match && match[1]) {
+      setTrackedToken(match[1]);
+      setCurrentTab('track');
     }
   }, []);
 

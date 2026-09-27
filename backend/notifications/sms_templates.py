@@ -15,7 +15,7 @@ BRAND_NE = "बूढानीलकण्ठ न.पा. गुनासो:"
 
 def get_tracking_url(token: str) -> str:
     base = getattr(settings, 'PUBLIC_TRACKING_BASE_URL', 'http://localhost:5173').rstrip('/')
-    return f"{base}/track/{token}"
+    return f"{base}/t/{token}"
 
 
 def get_staff_portal_url() -> str:
