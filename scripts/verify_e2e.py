@@ -391,12 +391,12 @@ def verify_all():
         if p_ver_res.status_code != 200:
             print(f"Partner verify failed: status={p_ver_res.status_code}, text={p_ver_res.text}")
         assert p_ver_res.status_code == 200
-        p_user_info = p_ver_res.json().get('user', {})
-        if p_user_info.get('id'):
-            created_user_ids.append(p_user_info['id'])
-        p_cit_obj = Citizen.objects.filter(phone=p_phone).first()
-        if p_cit_obj:
-            created_citizen_ids.append(p_cit_obj.id)
+        p_cit_id = p_ver_res.json().get('citizen', {}).get('id')
+        if p_cit_id:
+            created_citizen_ids.append(p_cit_id)
+            p_cit_obj = Citizen.objects.filter(id=p_cit_id).first()
+            if p_cit_obj and p_cit_obj.user_id:
+                created_user_ids.append(p_cit_obj.user_id)
 
         p_access_token = p_ver_res.json()["tokens"]["access"]
         p_cit_headers = {"X-API-Key": raw_key, "Authorization": f"Bearer {p_access_token}"}
@@ -437,6 +437,14 @@ def verify_all():
             NotificationLog.objects.filter(id__in=notif_ids).delete()
 
         if created_complaint_ids:
+            for comp in Complaint.objects.filter(id__in=created_complaint_ids):
+                for fld in [comp.image, comp.voice_note, comp.resolution_proof]:
+                    if fld and hasattr(fld, 'path'):
+                        try:
+                            if os.path.isfile(fld.path):
+                                os.remove(fld.path)
+                        except Exception:
+                            pass
             ComplaintLink.objects.filter(
                 Q(primary_complaint_id__in=created_complaint_ids) |
                 Q(duplicate_complaint_id__in=created_complaint_ids)
@@ -448,10 +456,15 @@ def verify_all():
             Citizen.objects.filter(id__in=created_citizen_ids).delete()
 
         if created_user_ids:
+            from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
+            BlacklistedToken.objects.filter(token__user_id__in=created_user_ids).delete()
+            OutstandingToken.objects.filter(user_id__in=created_user_ids).delete()
             User.objects.filter(id__in=created_user_ids).delete()
 
         if created_key_ids:
+            PartnerAPIKey.objects.filter(id__in=created_key_ids).update(is_active=False)
             PartnerAPIKey.objects.filter(id__in=created_key_ids).delete()
+            assert not PartnerAPIKey.objects.filter(id__in=created_key_ids).exists(), "E2E partner keys were not properly deleted in teardown"
 
     print("\n" + "="*70)
     print("ALL CGMS END-TO-END VERIFICATION CHECKS PASSED SUCCESSFULLY (MOCKED)!")

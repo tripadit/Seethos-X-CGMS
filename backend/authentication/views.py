@@ -137,7 +137,8 @@ class CitizenRequestOTPView(views.APIView):
         
         # Async notification dispatch via Celery using SMS template
         from notifications.sms_templates import citizen_otp_template
-        msg = citizen_otp_template(otp=otp.code, language='en')
+        raw_code = getattr(otp, 'raw_code', otp.code)
+        msg = citizen_otp_template(otp=raw_code, language='en')
         send_notification_task.delay(
             recipient=clean_phone,
             message_type='CITIZEN_LOGIN_OTP',
@@ -149,7 +150,7 @@ class CitizenRequestOTPView(views.APIView):
             'phone': clean_phone,
         }
         if getattr(settings, 'DEBUG', False) is True and getattr(settings, 'SPARROW_SMS_USE_MOCK', False) is True:
-            resp_data['debug_otp'] = otp.code
+            resp_data['debug_otp'] = raw_code
 
         return Response(resp_data, status=status.HTTP_200_OK)
 
@@ -233,9 +234,13 @@ class CitizenVerifyOTPView(views.APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Create or fetch Citizen and User record
+        # Create or fetch Citizen and User record - STRICTLY role=CITIZEN, never staff or superuser
         canonical_username = f"citizen_{clean_phone}"
-        user = User.objects.filter(Q(phone=clean_phone) | Q(username=canonical_username) | Q(phone=clean_phone[-10:])).first()
+        user = User.objects.filter(
+            Q(username=canonical_username) | 
+            ((Q(phone=clean_phone) | Q(phone=clean_phone[-10:])) & Q(role=User.Role.CITIZEN))
+        ).filter(role=User.Role.CITIZEN, is_staff=False, is_superuser=False).first()
+
         if not user:
             user = User.objects.create(
                 username=canonical_username,
@@ -243,6 +248,8 @@ class CitizenVerifyOTPView(views.APIView):
                 role=User.Role.CITIZEN,
                 first_name=full_name or 'Citizen',
                 is_phone_verified=True,
+                is_staff=False,
+                is_superuser=False
             )
         else:
             user.is_phone_verified = True
@@ -256,18 +263,34 @@ class CitizenVerifyOTPView(views.APIView):
         preferred_language = serializer.validated_data.get('preferred_language', 'en')
         now = timezone.now()
 
-        citizen = Citizen.objects.filter(Q(user=user) | Q(phone=clean_phone) | Q(phone=clean_phone[-10:])).first()
+        citizen = Citizen.objects.filter(
+            Q(user=user) | 
+            ((Q(phone=clean_phone) | Q(phone=clean_phone[-10:]) | Q(phone=f'+977{clean_phone[-10:]}')) & Q(user__role=User.Role.CITIZEN))
+        ).first()
+
         if not citizen:
-            citizen = Citizen.objects.create(
-                user=user,
-                phone=clean_phone,
-                full_name=full_name or user.get_full_name() or f"Citizen {clean_phone[-4:]}",
-                whatsapp_consent=whatsapp_consent,
-                whatsapp_consent_at=now if whatsapp_consent else None,
-                preferred_language=preferred_language,
-            )
-            created = True
+            orphan_citizen = Citizen.objects.filter(
+                Q(phone=clean_phone) | Q(phone=clean_phone[-10:]) | Q(phone=f'+977{clean_phone[-10:]}')
+            ).first()
+            if orphan_citizen:
+                citizen = orphan_citizen
+                citizen.user = user
+                citizen.save(update_fields=['user'])
+                created = False
+            else:
+                citizen = Citizen.objects.create(
+                    user=user,
+                    phone=clean_phone,
+                    full_name=full_name or user.get_full_name() or f"Citizen {clean_phone[-4:]}",
+                    whatsapp_consent=whatsapp_consent,
+                    whatsapp_consent_at=now if whatsapp_consent else None,
+                    preferred_language=preferred_language,
+                )
+                created = True
         else:
+            if citizen.user != user:
+                citizen.user = user
+                citizen.save(update_fields=['user'])
             created = False
         updated_fields = []
         if not created:

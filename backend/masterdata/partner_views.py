@@ -100,7 +100,8 @@ class PartnerOTPRequestView(views.APIView):
         increment_otp_counts()
         increment_daily_sms_count()
 
-        msg = citizen_otp_template(otp=otp.code, language='en')
+        raw_code = getattr(otp, 'raw_code', otp.code)
+        msg = citizen_otp_template(otp=raw_code, language='en')
         send_notification_task.delay(
             recipient=phone,
             message_type='CITIZEN_LOGIN_OTP',
@@ -110,7 +111,7 @@ class PartnerOTPRequestView(views.APIView):
         resp_data = {'message': 'Verification code sent to citizen via SMS.', 'phone': phone}
         is_staging = getattr(settings, 'SPARROW_SMS_USE_MOCK', True) or getattr(settings, 'DEBUG', False)
         if is_staging:
-            resp_data['debug_otp'] = otp.code
+            resp_data['debug_otp'] = raw_code
 
         return Response(resp_data, status=status.HTTP_200_OK)
 
@@ -159,11 +160,13 @@ class PartnerOTPVerifyView(views.APIView):
                 return partner_error_response('OTP_INVALIDATED', 'Maximum verification attempts (5) exceeded. This OTP is invalid.')
             return partner_error_response('INVALID_CODE', f'Invalid verification code. {remaining} attempt(s) remaining.')
 
-        # Create or fetch Citizen
+        # Create or fetch Citizen - STRICTLY role=CITIZEN, never staff or superuser
         canonical_username = f"citizen_{phone}"
         user = User.objects.filter(
-            Q(phone=phone) | Q(username=canonical_username) | Q(phone=phone[-10:]) | Q(phone=f"+977{phone[-10:]}")
-        ).first()
+            Q(username=canonical_username) | 
+            ((Q(phone=phone) | Q(phone=phone[-10:]) | Q(phone=f"+977{phone[-10:]}")) & Q(role=User.Role.CITIZEN))
+        ).filter(role=User.Role.CITIZEN, is_staff=False, is_superuser=False).first()
+
         if not user:
             user = User.objects.create(
                 username=canonical_username,
@@ -171,6 +174,8 @@ class PartnerOTPVerifyView(views.APIView):
                 role=User.Role.CITIZEN,
                 first_name=full_name or 'Citizen',
                 is_phone_verified=True,
+                is_staff=False,
+                is_superuser=False
             )
         else:
             user.is_phone_verified = True
@@ -181,16 +186,29 @@ class PartnerOTPVerifyView(views.APIView):
             user.save(update_fields=['is_phone_verified', 'phone', 'first_name'])
 
         citizen = Citizen.objects.filter(
-            Q(user=user) | Q(phone=phone) | Q(phone=phone[-10:]) | Q(phone=f"+977{phone[-10:]}")
+            Q(user=user) | 
+            ((Q(phone=phone) | Q(phone=phone[-10:]) | Q(phone=f"+977{phone[-10:]}")) & Q(user__role=User.Role.CITIZEN))
         ).first()
+
         if not citizen:
-            citizen = Citizen.objects.create(
-                user=user,
-                phone=phone,
-                full_name=full_name or f"Citizen {phone[-4:]}",
-                whatsapp_consent=True
-            )
+            orphan_citizen = Citizen.objects.filter(
+                Q(phone=phone) | Q(phone=phone[-10:]) | Q(phone=f"+977{phone[-10:]}")
+            ).first()
+            if orphan_citizen:
+                citizen = orphan_citizen
+                citizen.user = user
+                citizen.save(update_fields=['user'])
+            else:
+                citizen = Citizen.objects.create(
+                    user=user,
+                    phone=phone,
+                    full_name=full_name or f"Citizen {phone[-4:]}",
+                    whatsapp_consent=True
+                )
         else:
+            if citizen.user != user:
+                citizen.user = user
+                citizen.save(update_fields=['user'])
             if citizen.phone != phone:
                 citizen.phone = phone
             if full_name:

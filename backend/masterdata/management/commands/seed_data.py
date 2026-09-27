@@ -545,16 +545,8 @@ class Command(BaseCommand):
         dept_credentials = []
 
         creds_file = Path(__file__).resolve().parent.parent.parent.parent / 'initial_credentials.txt'
-        existing_creds = {}
-        if creds_file.exists():
-            import re
-            with open(creds_file, 'r', encoding='utf-8') as f:
-                c_text = f.read()
-            for u, p in re.findall(r'Username:\s*([^\n]+)\s+Phone:[^\n]+\s+Temporary Password:\s*([^\n]+)', c_text):
-                existing_creds[u.strip()] = p.strip()
-            admin_m = re.search(r'SUPER ADMIN ACCOUNT:\s+Username:\s*admin\s+Temporary Password:\s*([^\n]+)', c_text)
-            if admin_m:
-                existing_creds['admin'] = admin_m.group(1).strip()
+        from masterdata.credential_utils import read_credentials_file
+        existing_creds = read_credentials_file(creds_file)
 
         for d in DEPARTMENTS_DATA:
             existing_dept = Department.objects.filter(code=d['code']).first()
@@ -596,8 +588,6 @@ class Command(BaseCommand):
                     confirmed_at=timezone.now()
                 )
 
-            # Preserve existing credentials if recorded, otherwise generate new
-            temp_pass = existing_creds.get(d['username']) or f"Cgms@{secrets.token_urlsafe(12)}#"
             first_name = d['head_name_en'].split()[0]
             last_name = " ".join(d['head_name_en'].split()[1:]) if len(d['head_name_en'].split()) > 1 else ""
 
@@ -614,9 +604,14 @@ class Command(BaseCommand):
                     'is_phone_verified': True,
                 }
             )
-            if user_created or not user.has_usable_password():
+
+            # Preserve existing credentials ONLY if verified in DB; otherwise set new in DB
+            temp_pass = existing_creds.get(d['username'])
+            if not temp_pass or not user.check_password(temp_pass):
+                temp_pass = f"Cgms@{secrets.token_urlsafe(12)}#"
                 user.set_password(temp_pass)
-                user.save()
+                user.must_change_password = True
+                user.save(update_fields=['password', 'must_change_password'])
 
             dept_credentials.append({
                 'id': d['id'],
@@ -676,10 +671,12 @@ class Command(BaseCommand):
                 'must_change_password': True,
             }
         )
-        admin_temp_pass = existing_creds.get('admin') or f"Admin@{secrets.token_urlsafe(14)}!"
-        if admin_created or not admin.has_usable_password():
+        admin_temp_pass = existing_creds.get('admin')
+        if not admin_temp_pass or not admin.check_password(admin_temp_pass):
+            admin_temp_pass = f"Admin@{secrets.token_urlsafe(14)}!"
             admin.set_password(admin_temp_pass)
-            admin.save()
+            admin.must_change_password = True
+            admin.save(update_fields=['password', 'must_change_password'])
 
         # Write credentials strictly to gitignored backend/initial_credentials.txt
         creds_file = Path(__file__).resolve().parent.parent.parent.parent / 'initial_credentials.txt'

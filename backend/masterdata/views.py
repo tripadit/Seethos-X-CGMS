@@ -141,13 +141,15 @@ class DepartmentViewSet(viewsets.ModelViewSet):
         increment_otp_counts()
         increment_daily_sms_count()
 
+        raw_code = getattr(otp, 'raw_code', otp.code)
+
         # Record in contact history
         DepartmentContactHistory.objects.create(
             department=dept,
             old_phone=dept.head_phone,
             new_phone=new_phone,
             changed_by=request.user,
-            confirmation_code=otp.code,
+            confirmation_code='PEND',
             status=DepartmentContactHistory.Status.PENDING
         )
 
@@ -157,7 +159,7 @@ class DepartmentViewSet(viewsets.ModelViewSet):
 
         # Queue async OTP delivery using SMS template
         from notifications.sms_templates import department_phone_change_otp_template
-        msg = department_phone_change_otp_template(dept_name=dept.name, new_phone=new_phone, otp=otp.code, language='en')
+        msg = department_phone_change_otp_template(dept_name=dept.name, new_phone=new_phone, otp=raw_code, language='en')
         send_notification_task.delay(
             recipient=new_phone,
             message_type='DEPT_PHONE_CONFIRMATION_OTP',
@@ -170,7 +172,7 @@ class DepartmentViewSet(viewsets.ModelViewSet):
             'pending_phone': new_phone,
         }
         if getattr(settings, 'DEBUG', False) is True and getattr(settings, 'SPARROW_SMS_USE_MOCK', False) is True:
-            resp['debug_otp'] = otp.code
+            resp['debug_otp'] = raw_code
 
         return Response(resp, status=status.HTTP_200_OK)
 

@@ -114,34 +114,53 @@ class Citizen(models.Model):
         return f"{self.full_name} ({self.phone})"
 
 
+import hashlib
+import hmac
+from django.conf import settings
+
+
+def hash_otp_code(raw_code: str) -> str:
+    """Returns HMAC-SHA256 hex digest of raw_code using settings.SECRET_KEY."""
+    secret = settings.SECRET_KEY.encode('utf-8')
+    val = str(raw_code or '').strip().encode('utf-8')
+    return hmac.new(secret, val, hashlib.sha256).hexdigest()
+
+
 class OTPRequest(models.Model):
     class Purpose(models.TextChoices):
         CITIZEN_AUTH = 'CITIZEN_AUTH', 'Citizen Authentication'
         DEPT_PHONE_CONFIRM = 'DEPT_PHONE_CONFIRM', 'Department Phone Confirmation'
 
     phone = models.CharField(max_length=20, db_index=True)
-    code = models.CharField(max_length=6)
+    code = models.CharField(max_length=128)
     purpose = models.CharField(max_length=30, choices=Purpose.choices, default=Purpose.CITIZEN_AUTH)
     is_verified = models.BooleanField(default=False)
     attempts = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     expires_at = models.DateTimeField()
 
+    raw_code = None
+
     @classmethod
     def generate_otp(cls, phone: str, purpose: str = Purpose.CITIZEN_AUTH, validity_minutes: int = 10) -> 'OTPRequest':
         # 6-digit cryptographically secure random code
-        code = f"{secrets.randbelow(900000) + 100000}"
+        raw_code = f"{secrets.randbelow(900000) + 100000}"
+        hashed_code = hash_otp_code(raw_code)
         # Invalidate previous unverified OTPs for the same phone & purpose
         cls.objects.filter(phone=phone, purpose=purpose, is_verified=False).delete()
         expires_at = timezone.now() + timedelta(minutes=validity_minutes)
-        return cls.objects.create(
+        instance = cls.objects.create(
             phone=phone,
-            code=code,
+            code=hashed_code,
             purpose=purpose,
             expires_at=expires_at
         )
+        instance.raw_code = raw_code
+        return instance
 
     def is_valid(self, input_code: str) -> bool:
+        if not input_code or not str(input_code).strip():
+            return False
         if self.is_verified:
             return False
         if timezone.now() > self.expires_at:
@@ -150,7 +169,10 @@ class OTPRequest(models.Model):
             return False
         self.attempts += 1
         self.save(update_fields=['attempts'])
-        if self.code == input_code:
+
+        expected_hash = self.code
+        input_hash = hash_otp_code(input_code)
+        if hmac.compare_digest(expected_hash, input_hash):
             self.is_verified = True
             self.save(update_fields=['is_verified'])
             return True

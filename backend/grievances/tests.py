@@ -93,6 +93,7 @@ class CGMSCoreSystemTests(TestCase):
     # -------------------------------------------------------------
     # Test 1: OTP flow issuing a working JWT session
     # -------------------------------------------------------------
+    @override_settings(DEBUG=True, SPARROW_SMS_USE_MOCK=True)
     def test_01_otp_flow_issues_working_jwt_session(self):
         test_phone = '9800000003'
 
@@ -102,12 +103,15 @@ class CGMSCoreSystemTests(TestCase):
 
         otp_record = OTPRequest.objects.filter(phone=test_phone).first()
         self.assertIsNotNone(otp_record)
-        self.assertEqual(len(otp_record.code), 6)
+        self.assertEqual(len(otp_record.code), 64)  # Stored as HMAC-SHA256 hex digest
+        raw_code = req_res.data.get('debug_otp')
+        self.assertIsNotNone(raw_code)
+        self.assertEqual(len(raw_code), 6)
 
         # 2. Verify OTP
         verify_res = self.client.post('/api/v1/auth/citizen/verify-otp/', {
             'phone': test_phone,
-            'code': otp_record.code,
+            'code': raw_code,
             'full_name': 'Ram Thapa'
         })
         self.assertEqual(verify_res.status_code, status.HTTP_200_OK)
@@ -326,6 +330,7 @@ class CGMSCoreSystemTests(TestCase):
     # -------------------------------------------------------------
     # Test 8: Department phone number change requires confirmation
     # -------------------------------------------------------------
+    @override_settings(DEBUG=True, SPARROW_SMS_USE_MOCK=True)
     def test_08_department_phone_change_requires_confirmation(self):
         self.client.force_authenticate(user=self.admin)
         new_phone = '9800000005'
@@ -349,9 +354,11 @@ class CGMSCoreSystemTests(TestCase):
         # 2. Confirm phone change using OTP code
         otp = OTPRequest.objects.filter(phone=new_phone, purpose=OTPRequest.Purpose.DEPT_PHONE_CONFIRM).first()
         self.assertIsNotNone(otp)
+        self.assertEqual(len(otp.code), 64)  # Stored as HMAC-SHA256 hex digest
+        raw_code = req_res.data.get('debug_otp')
 
         conf_res = self.client.post(f'/api/v1/departments/{self.dept_roads.id}/confirm-phone-change/', {
-            'code': otp.code
+            'code': raw_code
         })
         self.assertEqual(conf_res.status_code, status.HTTP_200_OK)
 

@@ -68,3 +68,13 @@ k6 run --vus 50 --duration 30s loadtest/k6_dept_head_resolve.js
 # 4. Quick 100-request Concurrency Benchmark
 python loadtest/run_local_benchmark.py
 ```
+
+---
+
+## Teardown & Media File Cleanup
+
+To clean up complaints, uploaded media files, and temporary records created during load testing:
+```bash
+python scripts/cleanup_loadtest.py
+```
+This unlinks all uploaded image and media files from `backend/media/` and purges load test grievance records from `cgms_loadtest`.

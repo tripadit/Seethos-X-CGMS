@@ -7,7 +7,7 @@ from rest_framework import status
 from datetime import timedelta
 
 from authentication.models import User, Citizen, OTPRequest
-from masterdata.models import Department, Category, AuditLog
+from masterdata.models import Department, Category, AuditLog, PartnerAPIKey
 from grievances.models import Complaint
 
 
@@ -45,7 +45,7 @@ class CitizenAuthenticationTests(TestCase):
     @override_settings(OTP_VERIFY_RATE_LIMIT='100/15m')
     def test_otp_invalidated_after_5_failed_attempts(self):
         otp = OTPRequest.generate_otp(phone=self.phone, purpose=OTPRequest.Purpose.CITIZEN_AUTH)
-        correct_code = otp.code
+        correct_code = otp.raw_code
         wrong_code = "000000" if correct_code != "000000" else "111111"
 
         # Attempt 1 to 4: should fail with remaining count
@@ -85,7 +85,7 @@ class CitizenAuthenticationTests(TestCase):
 
         resp = self.client.post(
             "/api/v1/auth/citizen/verify-otp/",
-            {"phone": self.phone, "code": otp.code},
+            {"phone": self.phone, "code": otp.raw_code},
             format="json"
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
@@ -97,7 +97,7 @@ class CitizenAuthenticationTests(TestCase):
             "/api/v1/auth/citizen/verify-otp/",
             {
                 "phone": self.phone,
-                "code": otp.code,
+                "code": otp.raw_code,
                 "full_name": "Ram Bahadur",
                 "preferred_language": "ne"
             },
@@ -414,4 +414,96 @@ class TwoFactorBackupAndRecoveryTests(TestCase):
         audit = AuditLog.objects.filter(action="2FA_RESET", target_id=str(self.super_admin.id)).first()
         self.assertIsNotNone(audit)
         self.assertEqual(audit.details.get("username"), self.super_admin.username)
+
+
+class StaffCitizenAccountSeparationTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        self.staff_phone = "9800000060"
+        self.staff_user = User.objects.create_user(
+            username="ephemeral_staff_60",
+            password="StrongStaffPass2026!",
+            role=User.Role.DEPT_HEAD,
+            is_staff=True,
+            phone=self.staff_phone
+        )
+        self.partner_key_obj, self.raw_partner_key = PartnerAPIKey.create_key(
+            name="Test Separation Partner"
+        )
+
+    def test_citizen_otp_login_with_staff_phone_never_returns_staff_token(self):
+        # 1. Citizen requests OTP with the staff member's phone
+        with override_settings(DEBUG=True, SPARROW_SMS_USE_MOCK=True):
+            req_resp = self.client.post(
+                "/api/v1/auth/citizen/request-otp/",
+                {"phone": self.staff_phone},
+                format="json"
+            )
+            self.assertEqual(req_resp.status_code, status.HTTP_200_OK)
+            raw_otp = req_resp.data.get("debug_otp")
+            self.assertIsNotNone(raw_otp)
+
+        # 2. Citizen verifies OTP
+        ver_resp = self.client.post(
+            "/api/v1/auth/citizen/verify-otp/",
+            {"phone": self.staff_phone, "code": raw_otp, "full_name": "Separated Citizen"},
+            format="json"
+        )
+        self.assertEqual(ver_resp.status_code, status.HTTP_200_OK)
+        access_token = ver_resp.data["tokens"]["access"]
+
+        # 3. Authenticate with returned token and check /auth/me/
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access_token}")
+        me_resp = self.client.get("/api/v1/auth/me/")
+        self.assertEqual(me_resp.status_code, status.HTTP_200_OK)
+
+        # Must NOT be the staff user!
+        self.assertNotEqual(me_resp.data["id"], self.staff_user.id)
+        self.assertNotEqual(me_resp.data["username"], self.staff_user.username)
+        self.assertEqual(me_resp.data["role"], User.Role.CITIZEN)
+        self.assertFalse(me_resp.data.get("is_staff", False))
+
+        # Check DB user
+        cit_user = User.objects.get(id=me_resp.data["id"])
+        self.assertEqual(cit_user.role, User.Role.CITIZEN)
+        self.assertFalse(cit_user.is_staff)
+        self.assertFalse(cit_user.is_superuser)
+        self.client.credentials()
+
+    def test_partner_otp_login_with_staff_phone_never_returns_staff_token(self):
+        # 1. Partner requests OTP with staff member's phone
+        with override_settings(DEBUG=True, SPARROW_SMS_USE_MOCK=True):
+            req_resp = self.client.post(
+                "/api/partner/v1/otp/request/",
+                {"phone": self.staff_phone},
+                HTTP_X_API_KEY=self.raw_partner_key,
+                format="json"
+            )
+            self.assertEqual(req_resp.status_code, status.HTTP_200_OK)
+            raw_otp = req_resp.data.get("debug_otp")
+            self.assertIsNotNone(raw_otp)
+
+        # 2. Partner verifies OTP
+        ver_resp = self.client.post(
+            "/api/partner/v1/otp/verify/",
+            {"phone": self.staff_phone, "code": raw_otp, "full_name": "Partner Citizen"},
+            HTTP_X_API_KEY=self.raw_partner_key,
+            format="json"
+        )
+        self.assertEqual(ver_resp.status_code, status.HTTP_200_OK)
+        access_token = ver_resp.data["tokens"]["access"]
+
+        # 3. Authenticate with returned token and check /auth/me/
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access_token}")
+        me_resp = self.client.get("/api/v1/auth/me/")
+        self.assertEqual(me_resp.status_code, status.HTTP_200_OK)
+
+        # Must NOT be the staff user!
+        self.assertNotEqual(me_resp.data["id"], self.staff_user.id)
+        self.assertNotEqual(me_resp.data["username"], self.staff_user.username)
+        self.assertEqual(me_resp.data["role"], User.Role.CITIZEN)
+        self.assertFalse(me_resp.data.get("is_staff", False))
+        self.client.credentials()
+
 
