@@ -459,7 +459,22 @@ class StaffChangePasswordView(views.APIView):
             details={"username": user.username, "self_service": True}
         )
 
-        return Response({'message': 'Password changed successfully. Existing sessions have been revoked.'}, status=status.HTTP_200_OK)
+        # Issue fresh JWT tokens for the newly updated session
+        refresh = RefreshToken.for_user(user)
+        refresh['role'] = user.role
+        refresh['is_staff'] = user.is_staff
+        if user.department:
+            refresh['department_id'] = user.department.id
+            refresh['department_name'] = user.department.name
+
+        return Response({
+            'message': 'Password changed successfully. Existing sessions have been revoked.',
+            'tokens': {
+                'refresh': str(refresh),
+                'access': str(refresh.access_token),
+            },
+            'user': UserSerializer(user).data
+        }, status=status.HTTP_200_OK)
 
 
 class StaffLogoutView(views.APIView):

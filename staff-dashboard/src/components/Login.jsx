@@ -14,11 +14,15 @@ export default function Login({ onLoginSuccess }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const completeLogin = (tokens, user) => {
+  const completeLogin = (tokens, user, mustChangePassword) => {
     localStorage.setItem('cgms_staff_access_token', tokens.access);
     localStorage.setItem('cgms_staff_refresh_token', tokens.refresh);
-    localStorage.setItem('cgms_staff_user', JSON.stringify(user));
-    onLoginSuccess(user);
+    const resolvedUser = {
+      ...user,
+      must_change_password: mustChangePassword ?? user.must_change_password ?? false
+    };
+    localStorage.setItem('cgms_staff_user', JSON.stringify(resolvedUser));
+    onLoginSuccess(resolvedUser);
   };
 
   const handleLogin = async (e) => {
@@ -47,7 +51,7 @@ export default function Login({ onLoginSuccess }) {
       }
 
       if (res.data.tokens) {
-        completeLogin(res.data.tokens, res.data.user);
+        completeLogin(res.data.tokens, res.data.user, res.data.must_change_password);
       } else {
         setError('Unexpected authentication response format.');
       }
@@ -75,14 +79,14 @@ export default function Login({ onLoginSuccess }) {
       });
 
       if (res.data.backup_codes && res.data.backup_codes.length > 0) {
-        setPendingAuth({ tokens: res.data.tokens, user: res.data.user });
+        setPendingAuth({ tokens: res.data.tokens, user: res.data.user, mustChangePassword: res.data.must_change_password });
         setBackupCodes(res.data.backup_codes);
         setStep('BACKUP_CODES');
         return;
       }
 
       if (res.data.tokens) {
-        completeLogin(res.data.tokens, res.data.user);
+        completeLogin(res.data.tokens, res.data.user, res.data.must_change_password);
       } else {
         setError('Verification succeeded but session tokens were not returned.');
       }
@@ -99,7 +103,7 @@ export default function Login({ onLoginSuccess }) {
 
   const handleAcknowledgeBackupCodes = () => {
     if (pendingAuth?.tokens && pendingAuth?.user) {
-      completeLogin(pendingAuth.tokens, pendingAuth.user);
+      completeLogin(pendingAuth.tokens, pendingAuth.user, pendingAuth.mustChangePassword);
     } else {
       setStep('LOGIN');
     }

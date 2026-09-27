@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import Login from './components/Login';
+import ChangePasswordModal from './components/ChangePasswordModal';
 import Navbar from './components/Navbar';
 import DepartmentHeadDashboard from './components/DepartmentHeadDashboard';
 import SuperAdminDashboard from './components/SuperAdminDashboard';
@@ -43,6 +44,19 @@ export default function App() {
 
   if (!user) {
     return <Login onLoginSuccess={handleLoginSuccess} />;
+  }
+
+  if (user.must_change_password) {
+    return (
+      <ChangePasswordModal
+        user={user}
+        onPasswordChanged={(updatedUser) => {
+          setUser(updatedUser);
+          localStorage.setItem('cgms_staff_user', JSON.stringify(updatedUser));
+        }}
+        onLogout={handleLogout}
+      />
+    );
   }
 
   const isSuperAdmin = user.role === 'SUPER_ADMIN';

@@ -14,7 +14,10 @@ class UserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ['id', 'username', 'first_name', 'last_name', 'email', 'phone', 'role', 'department', 'is_phone_verified']
+        fields = [
+            'id', 'username', 'first_name', 'last_name', 'email', 'phone',
+            'role', 'department', 'is_phone_verified', 'must_change_password'
+        ]
 
 
 class CitizenSerializer(serializers.ModelSerializer):
