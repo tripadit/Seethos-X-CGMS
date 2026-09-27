@@ -170,6 +170,24 @@ python manage.py collectstatic --noinput
 python manage.py check --deploy
 ```
 
+### 4.4 Production Rate Limiting, Throttling & Quotas Defaults
+
+The system employs multi-layered abuse protection designed to accommodate Nepali carrier CGNAT architectures (where thousands of mobile users share common gateway IPs) while strictly preventing SMS pumping and brute-force attacks:
+
+| Protection Scope | Default Value | Environment Variable | Enforcement Mechanism |
+| :--- | :--- | :--- | :--- |
+| **Citizen OTP per Phone** | `5/hour` | `OTP_REQUEST_RATE_LIMIT` | `django-ratelimit` (normalized 10-digit mobile) |
+| **Citizen OTP per IP (CGNAT-safe)** | `60/hour` | `OTP_IP_RATE_LIMIT` | `django-ratelimit` + `CitizenOTPAnonThrottle` |
+| **Citizen OTP Verification per Phone** | `5/15m` | `OTP_VERIFY_RATE_LIMIT` | `django-ratelimit` (max 5 failed attempts per OTP) |
+| **Partner API Requests** | `1200/minute` | `PARTNER_RATE_LIMIT_PER_KEY` | `PartnerAPIKeyRateThrottle` (strictly per-key, not per-IP) |
+| **Partner OTP Requests** | `300/hour` | `PARTNER_OTP_RATE_LIMIT_PER_KEY` | `django-ratelimit` per API key + 5/h per phone |
+| **Public Grievance Tracking** | `30/minute` | `TRACKING_THROTTLE_RATE` | `ComplaintTrackThrottle` per IP |
+| **DRF Anonymous General** | `120/minute` | `REST_ANON_THROTTLE_RATE` | DRF `AnonRateThrottle` |
+| **DRF Authenticated User** | `600/minute` | `REST_USER_THROTTLE_RATE` | DRF `UserRateThrottle` |
+| **Global Daily SMS Quota** | `2000` | `SMS_DAILY_CAP` | Redis counter + Super Admin SMS alert |
+| **Global Daily OTP Quota** | `1000` | `OTP_DAILY_CAP` | Redis counter + 429 response + Super Admin alert |
+| **Global Hourly OTP Quota** | `200` | `OTP_HOURLY_CAP` | Redis counter + 429 response + Super Admin alert |
+
 ---
 
 ## 5. Frontends Compilation

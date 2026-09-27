@@ -24,7 +24,7 @@ from notifications.sms_templates import (
     department_reopened_template,
     super_admin_unassigned_template,
 )
-from .partner_auth import HasPartnerAPIKey
+from .partner_auth import HasPartnerAPIKey, PartnerAPIKeyRateThrottle
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +56,7 @@ def get_citizen_from_token(request):
 
 class PartnerOTPRequestView(views.APIView):
     permission_classes = [HasPartnerAPIKey]
+    throttle_classes = [PartnerAPIKeyRateThrottle]
 
     @extend_schema(
         tags=['Partner API'],
@@ -116,6 +117,7 @@ class PartnerOTPRequestView(views.APIView):
 
 class PartnerOTPVerifyView(views.APIView):
     permission_classes = [HasPartnerAPIKey]
+    throttle_classes = [PartnerAPIKeyRateThrottle]
 
     @extend_schema(
         tags=['Partner API'],
@@ -215,6 +217,7 @@ class PartnerOTPVerifyView(views.APIView):
 
 class PartnerCategoriesView(views.APIView):
     permission_classes = [HasPartnerAPIKey]
+    throttle_classes = [PartnerAPIKeyRateThrottle]
 
     @extend_schema(
         tags=['Partner API'],
@@ -240,6 +243,7 @@ class PartnerCategoriesView(views.APIView):
 
 class PartnerComplaintCreateListView(views.APIView):
     permission_classes = [HasPartnerAPIKey]
+    throttle_classes = [PartnerAPIKeyRateThrottle]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     @extend_schema(
@@ -459,6 +463,7 @@ class PartnerComplaintCreateListView(views.APIView):
 
 class PartnerComplaintDetailView(views.APIView):
     permission_classes = [HasPartnerAPIKey]
+    throttle_classes = [PartnerAPIKeyRateThrottle]
 
     @extend_schema(
         tags=['Partner API'],
@@ -507,6 +512,7 @@ class PartnerComplaintDetailView(views.APIView):
 
 class PartnerComplaintReopenView(views.APIView):
     permission_classes = [HasPartnerAPIKey]
+    throttle_classes = [PartnerAPIKeyRateThrottle]
 
     @extend_schema(
         tags=['Partner API'],

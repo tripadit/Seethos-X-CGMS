@@ -371,3 +371,33 @@ class PartnerAPIRateLimitAndLoggingTests(TestCase):
         self.assertIsNotNone(audit)
         self.assertEqual(audit.details.get("end_user_ip"), "203.0.113.123")
 
+    @override_settings(PARTNER_RATE_LIMIT_PER_KEY='500/minute')
+    def test_partner_500_requests_from_one_ip_succeed_then_throttled(self):
+        """
+        Confirm that DRF's AnonRateThrottle / UserRateThrottle (default 120/min per IP)
+        do NOT apply to /api/partner/v1/*.
+        500 requests in one minute from one IP with one key all succeed (HTTP 200).
+        The 501st request hits the per-key limit and returns HTTP 429.
+        """
+        cache.clear()
+        partner_ip = "198.51.100.99"
+        for i in range(500):
+            resp = self.client.get(
+                "/api/partner/v1/categories/",
+                HTTP_X_API_KEY=self.raw_key,
+                REMOTE_ADDR=partner_ip
+            )
+            self.assertEqual(
+                resp.status_code,
+                status.HTTP_200_OK,
+                f"Request {i+1} failed with status {resp.status_code}"
+            )
+
+        # 501st request exceeds 500/min per-key throttle -> returns 429
+        resp = self.client.get(
+            "/api/partner/v1/categories/",
+            HTTP_X_API_KEY=self.raw_key,
+            REMOTE_ADDR=partner_ip
+        )
+        self.assertEqual(resp.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+

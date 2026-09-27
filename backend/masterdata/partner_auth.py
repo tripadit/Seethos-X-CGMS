@@ -72,25 +72,8 @@ class HasPartnerAPIKey(permissions.BasePermission):
                     }
                 })
 
-        # 3. Per-minute Rate Limiting
-        current_minute = int(time.time() // 60)
-        min_cache_key = f"cgms_partner_min_{key_obj.id}_{current_minute}"
-        try:
-            req_min = cache.incr(min_cache_key)
-        except Exception:
-            req_min = cache.get(min_cache_key, 0) + 1
-            cache.set(min_cache_key, req_min, timeout=120)
-
-        if req_min > key_obj.rate_limit_per_minute:
-            raise exceptions.Throttled(
-                wait=60,
-                detail={
-                    'error': {
-                        'code': 'RATE_LIMIT_EXCEEDED',
-                        'message': f'Partner API rate limit exceeded ({key_obj.rate_limit_per_minute} req/min).'
-                    }
-                }
-            )
+        # 3. Per-minute Rate Limiting is strictly enforced per-key by PartnerAPIKeyRateThrottle
+        # (Default: 1200 req/min per key via PARTNER_RATE_LIMIT_PER_KEY, NEVER per-IP)
 
         # 4. Daily Quota Check
         day_str = timezone.now().strftime('%Y%m%d')
@@ -133,3 +116,63 @@ class HasPartnerAPIKey(permissions.BasePermission):
         )
 
         return True
+
+
+from rest_framework.throttling import BaseThrottle
+import os
+
+
+class PartnerAPIKeyRateThrottle(BaseThrottle):
+    """
+    Throttles Partner API requests strictly per API key, NEVER per client IP.
+    Mobile app citizens all arrive through the partner's central server IP,
+    so IP-based throttling would disrupt legitimate municipal app users.
+    Default: 1200 requests/minute (PARTNER_RATE_LIMIT_PER_KEY).
+    Uses atomic Redis counter for fast O(1) rate checking.
+    """
+    scope = 'partner_key'
+
+    def parse_rate(self, rate_str):
+        if not rate_str:
+            return 1200, 60
+        if isinstance(rate_str, int):
+            return rate_str, 60
+        num, period = str(rate_str).split('/')
+        num_requests = int(num)
+        duration = {'s': 1, 'm': 60, 'minute': 60, 'h': 3600, 'hour': 3600, 'd': 86400, 'day': 86400}.get(period, 60)
+        return num_requests, duration
+
+    def allow_request(self, request, view):
+        key_obj = getattr(request, 'partner_key', None)
+        ident = None
+        if key_obj:
+            ident = str(key_obj.id)
+        else:
+            raw_key = request.headers.get('X-API-Key') or request.META.get('HTTP_X_API_KEY')
+            if raw_key:
+                ident = raw_key[:16]
+
+        if not ident:
+            return True  # Missing key handled by HasPartnerAPIKey permission check
+
+        rate_str = os.environ.get('PARTNER_RATE_LIMIT_PER_KEY', getattr(settings, 'PARTNER_RATE_LIMIT_PER_KEY', '1200/minute'))
+        max_requests, duration = self.parse_rate(rate_str)
+
+        # Allow key_obj to override if explicitly set higher than default
+        if key_obj and getattr(key_obj, 'rate_limit_per_minute', 0) > max_requests:
+            max_requests = key_obj.rate_limit_per_minute
+
+        current_window = int(time.time() // duration)
+        cache_key = f"cgms_partner_throttle_{ident}_{current_window}"
+        try:
+            count = cache.incr(cache_key)
+        except Exception:
+            count = cache.get(cache_key, 0) + 1
+            cache.set(cache_key, count, timeout=duration * 2)
+
+        if count > max_requests:
+            return False
+        return True
+
+    def wait(self):
+        return 60

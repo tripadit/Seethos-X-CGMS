@@ -193,6 +193,7 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'anon': os.environ.get('REST_ANON_THROTTLE_RATE', '120/minute'),
         'user': os.environ.get('REST_USER_THROTTLE_RATE', '600/minute'),
+        'citizen_otp': os.environ.get('CITIZEN_OTP_ANON_THROTTLE_RATE', '60/hour'),
     },
 }
 
@@ -304,9 +305,10 @@ CACHES = {
 
 # OTP Rate Limiting Configuration (requests per phone number)
 OTP_REQUEST_RATE_LIMIT = os.environ.get('OTP_REQUEST_RATE_LIMIT', '5/h')
-OTP_IP_RATE_LIMIT = os.environ.get('OTP_IP_RATE_LIMIT', '10/h')
+OTP_IP_RATE_LIMIT = os.environ.get('OTP_IP_RATE_LIMIT', '60/h')
 OTP_VERIFY_RATE_LIMIT = os.environ.get('OTP_VERIFY_RATE_LIMIT', '5/15m')
 PARTNER_OTP_RATE_LIMIT_PER_KEY = os.environ.get('PARTNER_OTP_RATE_LIMIT_PER_KEY', '300/h')
+PARTNER_RATE_LIMIT_PER_KEY = os.environ.get('PARTNER_RATE_LIMIT_PER_KEY', '1200/minute')
 
 # Global SMS & OTP Rate and Safety Caps
 SMS_DAILY_CAP = int(os.environ.get('SMS_DAILY_CAP', 2000))

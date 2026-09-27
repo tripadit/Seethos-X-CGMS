@@ -38,13 +38,36 @@ def get_phone_ratelimit_key(group, request):
     return f"ip:{get_client_ip(request)}"
 
 
+from rest_framework.throttling import AnonRateThrottle
+
+
+class CitizenOTPAnonThrottle(AnonRateThrottle):
+    """
+    DRF Anon throttle for citizen OTP authentication endpoints.
+    Allows Nepali CGNAT users to share IP addresses safely.
+    Default: 60 per hour per IP.
+    """
+    scope = 'citizen_otp'
+
+    def get_rate(self):
+        import os
+        return os.environ.get('CITIZEN_OTP_ANON_THROTTLE_RATE', getattr(settings, 'OTP_IP_RATE_LIMIT', '60/hour'))
+
+    def allow_request(self, request, view):
+        import sys
+        if getattr(settings, 'DEBUG', False) and ('test' in sys.argv):
+            return True
+        return super().allow_request(request, view)
+
+
 class CitizenRequestOTPView(views.APIView):
     """
     Step 1 of Citizen Auth:
     Citizen enters their phone number to receive a 6-digit OTP code via SMS.
-    Rate limited by phone number (configurable via OTP_REQUEST_RATE_LIMIT).
+    Rate limited by phone number (5/h) and CGNAT-safe IP rate limit (60/h).
     """
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [CitizenOTPAnonThrottle]
 
     @extend_schema(
         tags=['Auth'],
@@ -87,11 +110,11 @@ class CitizenRequestOTPView(views.APIView):
                 status=status.HTTP_429_TOO_MANY_REQUESTS
             )
 
-        # 4. IP rate limiting: 10 per hour (enforced outside test suite)
+        # 4. IP rate limiting: 60 per hour (CGNAT-safe, enforced outside test suite)
         import sys
         is_test_run = getattr(settings, 'DEBUG', False) and ('test' in sys.argv)
         if not is_test_run:
-            ip_rate = getattr(settings, 'OTP_IP_RATE_LIMIT', '10/h')
+            ip_rate = getattr(settings, 'OTP_IP_RATE_LIMIT', '60/h')
             if is_ratelimited(
                 request=request,
                 group='citizen_otp_ip',
@@ -139,6 +162,7 @@ class CitizenVerifyOTPView(views.APIView):
     Enforces maximum of 5 failed attempts per OTP before invalidating.
     """
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [CitizenOTPAnonThrottle]
 
     @extend_schema(
         tags=['Auth'],

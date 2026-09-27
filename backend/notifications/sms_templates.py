@@ -34,12 +34,12 @@ def citizen_otp_template(otp: str, language: str = 'en') -> str:
 def citizen_confirmation_template(token: str, category: str, language: str = 'en', tracking_url: Optional[str] = None) -> str:
     url = tracking_url or get_tracking_url(token)
     if language == 'ne':
-        return f"{BRAND_NE} {category} सम्बन्धी गुनासो दर्ता भयो। टोकन: {token}। ट्र्याक: {url}"
-    return f"{BRAND_EN} Complaint registered for {category}. Token: {token}. Track: {url}"
+        return f"{BRAND_NE} {category} सम्बन्धी गुनासो दर्ता भयो। ट्र्याक: {url}"
+    return f"{BRAND_EN} Complaint registered for {category}. Track: {url}"
 
 
 # 3. Department Head New Complaint Alert
-# Every department SMS MUST start with the department name in brackets
+# Department alerts: always English regardless of the citizen's language
 def department_new_complaint_template(
     dept_name: str,
     token: str,
@@ -49,10 +49,7 @@ def department_new_complaint_template(
     staff_portal_url: Optional[str] = None
 ) -> str:
     url = staff_portal_url or get_staff_portal_url()
-    # Trim description to max 60 chars to fit single SMS part in English
     desc = (short_description[:57] + '...') if len(short_description) > 60 else short_description
-    if language == 'ne':
-        return f"[{dept_name}] {BRAND_NE} नयाँ गुनासो {token}: {category}। {desc}। प्रतिक्रिया: {url}"
     return f"[{dept_name}] {BRAND_EN} New {token}: {category}. {desc}. Respond: {url}"
 
 
@@ -74,12 +71,28 @@ def citizen_resolved_template(
         language = kwargs['language']
 
     url = tracking_url or get_tracking_url(token)
+    cleaned_note = res_note.strip() if res_note else ''
+
     if language == 'ne':
-        return f"{BRAND_NE} गुनासो {token} समाधान भयो। कैफियत: {res_note}। विवरण: {url}"
-    return f"{BRAND_EN} Complaint {token} RESOLVED. Note: {res_note} Track: {url}"
+        if cleaned_note:
+            if not cleaned_note.endswith('।'):
+                cleaned_note += '।'
+            note_part = f" कैफियत: {cleaned_note}"
+        else:
+            note_part = ""
+        return f"{BRAND_NE} गुनासो समाधान भयो।{note_part} विवरण: {url}"
+    else:
+        if cleaned_note:
+            note_part = f" Note: {cleaned_note}"
+            if not note_part.endswith('.'):
+                note_part += '.'
+        else:
+            note_part = ""
+        return f"{BRAND_EN} Complaint RESOLVED.{note_part} Track: {url}"
 
 
 # 5. Department Head Complaint Reopened Alert
+# Department alerts: always English regardless of the citizen's language
 def department_reopened_template(
     dept_name: str,
     token: str,
@@ -89,12 +102,11 @@ def department_reopened_template(
 ) -> str:
     url = staff_portal_url or get_staff_portal_url()
     r = (reason[:57] + '...') if len(reason) > 60 else reason
-    if language == 'ne':
-        return f"[{dept_name}] {BRAND_NE} गुनासो {token} पुनः खोलियो। कारण: {r}। समीक्षा: {url}"
     return f"[{dept_name}] {BRAND_EN} Complaint {token} reopened by citizen. Reason: {r}. Review: {url}"
 
 
 # 6. Department Head 75% SLA Reminder
+# Department alerts: always English regardless of the citizen's language
 def department_sla_reminder_template(
     dept_name: str,
     token: str,
@@ -102,8 +114,6 @@ def department_sla_reminder_template(
     staff_portal_url: Optional[str] = None
 ) -> str:
     url = staff_portal_url or get_staff_portal_url()
-    if language == 'ne':
-        return f"[{dept_name}] {BRAND_NE} स्मरण: गुनासो {token} ७५% SLA समय सकियो। तुरुन्त हेर्नुहोस्: {url}"
     return f"[{dept_name}] {BRAND_EN} Reminder: Complaint {token} reached 75% SLA deadline. Respond: {url}"
 
 
@@ -132,6 +142,7 @@ def super_admin_unassigned_template(
 
 
 # 9. Department Reassignment Notification to New Department Head
+# Department alerts: always English regardless of the citizen's language
 def department_reassigned_template(
     dept_name: str,
     token: str,
@@ -141,8 +152,6 @@ def department_reassigned_template(
 ) -> str:
     url = staff_portal_url or get_staff_portal_url()
     r = (reason[:57] + '...') if len(reason) > 60 else reason
-    if language == 'ne':
-        return f"[{dept_name}] {BRAND_NE} गुनासो {token} तपाईंको शाखामा पुन: तोकियो। कारण: {r}। समीक्षा: {url}"
     return f"[{dept_name}] {BRAND_EN} Complaint {token} reassigned to your dept. Reason: {r}. Review: {url}"
 
 
