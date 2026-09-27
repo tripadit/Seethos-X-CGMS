@@ -1231,7 +1231,7 @@ class SparrowSMSIntegrationTests(TestCase):
         )
 
         brand_en = "Budhanilkantha Mun. CGMS:"
-        brand_ne = "बूढानीलकण्ठ न.पा. गुनासो:"
+        brand_ne = "बूढानीलकण्ठ न.पा.:"
 
         # Check English versions
         self.assertIn(brand_en, citizen_otp_template("123456", "en"))
@@ -1871,7 +1871,7 @@ class NotificationSafetyTests(TestCase):
             recipient="9800000001",
             channel_attempted=NotificationLog.Channel.SMS,
             message_type="DEPT_PHONE_CONFIRMATION_OTP",
-            content="बूढानीलकण्ठ न.पा. गुनासो: तपाईंको प्रमाणीकरण OTP 938471 हो।",
+            content="बूढानीलकण्ठ न.पा.: तपाईंको प्रमाणीकरण OTP 938471 हो।",
             status=NotificationLog.Status.SENT
         )
         self.assertNotIn("938471", log2.content)

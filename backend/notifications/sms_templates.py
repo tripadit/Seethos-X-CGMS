@@ -10,7 +10,7 @@ from typing import Optional
 from django.conf import settings
 
 BRAND_EN = "Budhanilkantha Mun. CGMS:"
-BRAND_NE = "बूढानीलकण्ठ न.पा. गुनासो:"
+BRAND_NE = "बूढानीलकण्ठ न.पा.:"
 
 
 def get_tracking_url(token: str) -> str:
@@ -34,7 +34,7 @@ def citizen_otp_template(otp: str, language: str = 'en') -> str:
 def citizen_confirmation_template(token: str, category: str, language: str = 'en', tracking_url: Optional[str] = None) -> str:
     url = tracking_url or get_tracking_url(token)
     if language == 'ne':
-        return f"{BRAND_NE} {category} सम्बन्धी गुनासो दर्ता भयो। ट्र्याक: {url}"
+        return f"{BRAND_NE} तपाईंको गुनासो दर्ता भयो। {url}"
     return f"{BRAND_EN} Complaint registered for {category}. Track: {url}"
 
 
@@ -77,10 +77,8 @@ def citizen_resolved_template(
         if cleaned_note:
             if not cleaned_note.endswith('।'):
                 cleaned_note += '।'
-            note_part = f" कैफियत: {cleaned_note}"
-        else:
-            note_part = ""
-        return f"{BRAND_NE} गुनासो समाधान भयो।{note_part} विवरण: {url}"
+            return f"{BRAND_NE} गुनासो समाधान भयो। {cleaned_note} {url}"
+        return f"{BRAND_NE} गुनासो समाधान भयो। {url}"
     else:
         if cleaned_note:
             note_part = f" Note: {cleaned_note}"
