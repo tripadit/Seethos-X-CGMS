@@ -54,6 +54,24 @@ def run_benchmark():
     print(f"  Target: {TARGET_BASE_URL} | Total Requests: {TOTAL_REQUESTS} | Concurrency: {CONCURRENCY}")
     print("=================================================================")
 
+    # Safety Guard Check: Must be cgms_loadtest and sms_mock=True
+    try:
+        cfg_resp = requests.get(f"{TARGET_BASE_URL}/api/v1/config-status/", timeout=5)
+        if cfg_resp.status_code != 200:
+            print(f"[SAFETY GUARD REFUSAL] Cannot reach /api/v1/config-status/ (status: {cfg_resp.status_code}). Aborting.")
+            sys.exit(1)
+        cfg = cfg_resp.json()
+        if cfg.get("db_name") != "cgms_loadtest":
+            print(f"[SAFETY GUARD REFUSAL] Target server database is '{cfg.get('db_name')}'. Load tests MUST only run against 'cgms_loadtest'! Aborting.")
+            sys.exit(1)
+        if not cfg.get("sms_mock"):
+            print(f"[SAFETY GUARD REFUSAL] Target server reports sms_mock={cfg.get('sms_mock')}. Load tests MUST run with sms_mock=true! Aborting.")
+            sys.exit(1)
+        print(f"[SAFETY GUARD PASS] Server verified on database '{cfg.get('db_name')}' with sms_mock={cfg.get('sms_mock')}.\n")
+    except Exception as e:
+        print(f"[SAFETY GUARD REFUSAL] Safety guard check failed: {e}. Aborting.")
+        sys.exit(1)
+
     start_total = time.perf_counter()
     results = []
 

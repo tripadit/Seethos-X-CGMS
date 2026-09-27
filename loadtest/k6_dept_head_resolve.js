@@ -16,10 +16,23 @@ export const options = {
 };
 
 const BASE_URL = __ENV.TARGET_URL || 'http://127.0.0.1:8000';
-const STAFF_USER = __ENV.STAFF_USER || 'dept-admin';
-const STAFF_PASS = __ENV.STAFF_PASS || 'SecurePass123!';
+const STAFF_USER = __ENV.STAFF_USER || 'loadtest-dept-infra';
+const STAFF_PASS = __ENV.STAFF_PASS || 'LoadTestPass2026!';
 
 export function setup() {
+  const cfgRes = http.get(`${BASE_URL}/api/v1/config-status/`);
+  if (cfgRes.status !== 200) {
+    throw new Error(`[SAFETY GUARD REFUSAL] Cannot reach ${BASE_URL}/api/v1/config-status/ (status: ${cfgRes.status})`);
+  }
+  const cfg = cfgRes.json();
+  if (cfg.db_name !== 'cgms_loadtest') {
+    throw new Error(`[SAFETY GUARD REFUSAL] Target database is '${cfg.db_name}'. Load tests MUST run against 'cgms_loadtest' only!`);
+  }
+  if (!cfg.sms_mock) {
+    throw new Error(`[SAFETY GUARD REFUSAL] Target server reports sms_mock=false. Load tests require mock SMS!`);
+  }
+  console.log(`[SAFETY GUARD PASS] Verified target database '${cfg.db_name}' with sms_mock=${cfg.sms_mock}`);
+
   // Obtain JWT access token for department head
   const loginRes = http.post(
     `${BASE_URL}/api/v1/auth/staff/login/`,

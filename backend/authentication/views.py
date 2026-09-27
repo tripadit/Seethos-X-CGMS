@@ -89,7 +89,8 @@ class CitizenRequestOTPView(views.APIView):
 
         # 4. IP rate limiting: 10 per hour (enforced outside test suite)
         import sys
-        if 'test' not in sys.argv:
+        is_test_run = getattr(settings, 'DEBUG', False) and ('test' in sys.argv)
+        if not is_test_run:
             ip_rate = getattr(settings, 'OTP_IP_RATE_LIMIT', '10/h')
             if is_ratelimited(
                 request=request,

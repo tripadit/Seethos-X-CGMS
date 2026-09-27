@@ -1988,4 +1988,86 @@ class NotificationSafetyTests(TestCase):
             self.assertFalse(result_false)
 
 
+class NotificationIdempotencyTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    @override_settings(SPARROW_SMS_USE_MOCK=True, SMS_ALLOWLIST=[])
+    def test_two_otp_requests_for_same_phone_send_two_sms(self):
+        """a) 2 OTP requests for the same phone 2 minutes apart -> 2 SMS sent"""
+        phone = "9800000021"
+        res1 = send_notification_task(
+            recipient=phone,
+            message_type="CITIZEN_LOGIN_OTP",
+            content="Budhanilkantha Municipality: Your OTP code is 111111."
+        )
+        self.assertEqual(res1.get('status'), 'SENT')
+
+        # Second OTP request for the exact same phone with new content/event
+        res2 = send_notification_task(
+            recipient=phone,
+            message_type="CITIZEN_LOGIN_OTP",
+            content="Budhanilkantha Municipality: Your OTP code is 222222."
+        )
+        self.assertEqual(res2.get('status'), 'SENT')
+
+        logs = NotificationLog.objects.filter(recipient=phone, message_type="CITIZEN_LOGIN_OTP")
+        self.assertEqual(logs.count(), 2)
+
+    @override_settings(SPARROW_SMS_USE_MOCK=True, SMS_ALLOWLIST=[])
+    def test_resolve_reopen_resolve_sends_two_resolved_sms(self):
+        """b) resolve -> reopen -> resolve again -> 2 'resolved' SMS sent"""
+        phone = "9800000022"
+        complaint_id = 9999
+
+        # First resolution notification
+        res1 = send_notification_task(
+            recipient=phone,
+            message_type="CITIZEN_RESOLUTION_NOTICE",
+            content="Grievance resolved: Issue repaired.",
+            complaint_id=complaint_id
+        )
+        self.assertEqual(res1.get('status'), 'SENT')
+
+        # Second resolution notification after reopening (distinct event)
+        res2 = send_notification_task(
+            recipient=phone,
+            message_type="CITIZEN_RESOLUTION_NOTICE",
+            content="Grievance resolved: Issue repaired.",
+            complaint_id=complaint_id
+        )
+        self.assertEqual(res2.get('status'), 'SENT')
+
+        logs = NotificationLog.objects.filter(recipient=phone, message_type="CITIZEN_RESOLUTION_NOTICE")
+        self.assertEqual(logs.count(), 2)
+
+    @override_settings(SPARROW_SMS_USE_MOCK=True, SMS_ALLOWLIST=[])
+    def test_celery_retry_of_same_event_sends_only_one_sms(self):
+        """c) a Celery retry of the same event -> only 1 SMS"""
+        phone = "9800000023"
+        shared_event_id = "event-retry-unique-uuid-12345"
+
+        # First attempt of event
+        res1 = send_notification_task(
+            recipient=phone,
+            message_type="CITIZEN_RESOLUTION_NOTICE",
+            content="Your grievance has been resolved.",
+            event_id=shared_event_id
+        )
+        self.assertEqual(res1.get('status'), 'SENT')
+
+        # Celery retry of the exact same event
+        res2 = send_notification_task(
+            recipient=phone,
+            message_type="CITIZEN_RESOLUTION_NOTICE",
+            content="Your grievance has been resolved.",
+            event_id=shared_event_id
+        )
+        self.assertEqual(res2.get('status'), 'SKIPPED_DUPLICATE')
+
+        logs = NotificationLog.objects.filter(recipient=phone, message_type="CITIZEN_RESOLUTION_NOTICE")
+        self.assertEqual(logs.count(), 1)
+
+
 

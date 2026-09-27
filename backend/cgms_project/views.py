@@ -16,9 +16,11 @@ def config_status_view(request):
     Used by E2E verification to confirm running server mode without exposing secrets.
     """
     from notifications.services.sms_email_service import is_daily_cap_exceeded, get_daily_sms_count
+    db_name = settings.DATABASES['default']['NAME']
     return Response({
         "sms_mock": bool(getattr(settings, 'SPARROW_SMS_USE_MOCK', True)),
         "debug": bool(getattr(settings, 'DEBUG', False)),
+        "db_name": str(db_name),
         "sms_daily_cap": int(getattr(settings, 'SMS_DAILY_CAP', 2000)),
         "sms_daily_count": get_daily_sms_count(),
         "sms_daily_cap_exceeded": is_daily_cap_exceeded(),

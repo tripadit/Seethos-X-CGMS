@@ -99,7 +99,7 @@ class CGMSSecurityAndIDORTests(TestCase):
             role=User.Role.DEPT_HEAD,
             department=self.dept_roads
         )
-        self.user_head_roads.set_password('SecurePass123!')
+        self.user_head_roads.set_password('TestStaffPass2026!')
         self.user_head_roads.save()
 
         self.user_head_water = User.objects.create_user(
@@ -108,7 +108,7 @@ class CGMSSecurityAndIDORTests(TestCase):
             role=User.Role.DEPT_HEAD,
             department=self.dept_water
         )
-        self.user_head_water.set_password('SecurePass123!')
+        self.user_head_water.set_password('TestStaffPass2026!')
         self.user_head_water.save()
 
         # Seed super admin

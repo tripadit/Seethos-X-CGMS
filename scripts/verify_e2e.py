@@ -206,16 +206,18 @@ def verify_all():
         # ------------------------------------------------------------------
         print_step("5. Department Head Logs In, Replies with Raw Text, and Resolves Issue")
         target_dept = cat_street.default_department
-        dept_user = User.objects.filter(department=target_dept, role=User.Role.DEPT_HEAD).first()
-        assert dept_user is not None, f"No dept head user found for {target_dept.name}"
-
-        # Set temporary known test password for department head (preserve original hash)
-        orig_dept_pass = dept_user.password
+        import secrets
+        e2e_dept_username = f"e2e_dept_{secrets.token_hex(4)}"
         test_dept_pass = "TestStaffPass2026!"
-        dept_user.set_password(test_dept_pass)
-        dept_user.failed_login_attempts = 0
-        dept_user.locked_until = None
-        dept_user.save()
+        dept_user = User.objects.create_user(
+            username=e2e_dept_username,
+            password=test_dept_pass,
+            role=User.Role.DEPT_HEAD,
+            department=target_dept,
+            is_staff=True,
+            must_change_password=False
+        )
+        created_user_ids.append(dept_user.id)
 
         dept_login_res = requests.post(f"{BASE_URL}/auth/staff/login/", json={
             "username": dept_user.username,
@@ -277,13 +279,17 @@ def verify_all():
         # Step 8: Super Admin Department Contact Management & Reassignment
         # ------------------------------------------------------------------
         print_step("8. Super Admin Department Contact Management & Reassignment")
-        admin_user = User.objects.filter(role=User.Role.SUPER_ADMIN).first()
-        orig_admin_pass = admin_user.password
+        e2e_admin_username = f"e2e_admin_{secrets.token_hex(4)}"
         test_admin_pass = "TestAdminPass2026!"
-        admin_user.set_password(test_admin_pass)
-        admin_user.failed_login_attempts = 0
-        admin_user.locked_until = None
-        admin_user.save()
+        admin_user = User.objects.create_user(
+            username=e2e_admin_username,
+            password=test_admin_pass,
+            role=User.Role.SUPER_ADMIN,
+            is_staff=True,
+            is_superuser=True,
+            must_change_password=False
+        )
+        created_user_ids.append(admin_user.id)
 
         admin_login = requests.post(f"{BASE_URL}/auth/staff/login/", json={
             "username": admin_user.username,
@@ -417,13 +423,7 @@ def verify_all():
         print("SUCCESS: Partner API complaint tracking verified.")
 
     finally:
-        # Restore credentials and department states
-        if dept_user and orig_dept_pass:
-            dept_user.password = orig_dept_pass
-            dept_user.save()
-        if admin_user and orig_admin_pass:
-            admin_user.password = orig_admin_pass
-            admin_user.save()
+        # Restore department state if modified
         if sanitation_dept and orig_sanitation_phone:
             sanitation_dept.head_phone = orig_sanitation_phone
             sanitation_dept.head_name = orig_sanitation_name
