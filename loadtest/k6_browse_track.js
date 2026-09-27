@@ -43,7 +43,7 @@ export default function () {
   sleep(1);
 
   // 3. Public Grievance Tracking Lookup (Read-only, sanitized)
-  const sampleToken = 'CGMS-2026-6CB7C6';
+  const sampleToken = 'CGMS-2026-07387C';
   const trackRes = http.get(`${BASE_URL}/api/v1/grievances/track/${sampleToken}/`, params);
   check(trackRes, {
     'track status valid (200 or 404)': (r) => r.status === 200 || r.status === 404,

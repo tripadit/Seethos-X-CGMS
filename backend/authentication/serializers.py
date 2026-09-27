@@ -64,7 +64,8 @@ class StaffLoginSerializer(serializers.Serializer):
         ip_addr = None
         user_agent = ''
         if request:
-            ip_addr = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', '')).split(',')[0].strip()
+            from cgms_project.utils import get_client_ip
+            ip_addr = get_client_ip(request)
             user_agent = request.META.get('HTTP_USER_AGENT', '')
 
         authenticated_user = authenticate(username=username, password=password)

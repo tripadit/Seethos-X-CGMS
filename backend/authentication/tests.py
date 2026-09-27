@@ -273,3 +273,145 @@ class TenantIsolationTests(TestCase):
         tokens = [c["token"] for c in resp.data["results"]]
         self.assertIn(self.complaint_a.token, tokens)
         self.assertIn(self.complaint_b.token, tokens)
+
+
+from django.core.management import call_command
+from cgms_project.utils import get_client_ip, get_end_user_ip
+from django.test.client import RequestFactory
+
+
+class ClientIPResolutionTests(TestCase):
+    def setUp(self):
+        self.factory = RequestFactory()
+
+    def test_spoofed_x_forwarded_for_from_untrusted_remote_addr_is_ignored(self):
+        request = self.factory.get(
+            "/api/v1/grievances/",
+            REMOTE_ADDR="198.51.100.22",
+            HTTP_X_FORWARDED_FOR="203.0.113.1, 10.0.0.1",
+            HTTP_X_REAL_IP="203.0.113.1"
+        )
+        resolved_ip = get_client_ip(request)
+        self.assertEqual(resolved_ip, "198.51.100.22")
+
+    def test_trusted_proxy_takes_rightmost_ip_from_x_forwarded_for(self):
+        request = self.factory.get(
+            "/api/v1/grievances/",
+            REMOTE_ADDR="127.0.0.1",
+            HTTP_X_FORWARDED_FOR="198.51.100.5, 203.0.113.77"
+        )
+        resolved_ip = get_client_ip(request)
+        self.assertEqual(resolved_ip, "203.0.113.77")
+
+    def test_trusted_proxy_prefers_x_real_ip_when_present(self):
+        request = self.factory.get(
+            "/api/v1/grievances/",
+            REMOTE_ADDR="127.0.0.1",
+            HTTP_X_REAL_IP="203.0.113.88",
+            HTTP_X_FORWARDED_FOR="198.51.100.5, 203.0.113.88"
+        )
+        resolved_ip = get_client_ip(request)
+        self.assertEqual(resolved_ip, "203.0.113.88")
+
+
+class OTPPhoneNormalizationTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+
+    def test_phone_formats_share_one_rate_limit(self):
+        variations = [
+            "+9779800000050",
+            "9779800000050",
+            "9800000050",
+            "+977-9800000050",
+            "9800000050"
+        ]
+        for idx, phone_str in enumerate(variations):
+            resp = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": phone_str}, format="json")
+            self.assertEqual(resp.status_code, status.HTTP_200_OK, f"Attempt {idx+1} with {phone_str} failed: {resp.data}")
+
+        resp = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": "9800000050"}, format="json")
+        self.assertEqual(resp.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertIn("Too many OTP requests", resp.data.get("error", ""))
+
+
+class SMSAndOTPCapsTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+
+    def test_otp_daily_cap_blocks_otps_while_routine_complaints_allowed(self):
+        with override_settings(OTP_DAILY_CAP=2, SMS_DAILY_CAP=10):
+            resp1 = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": "9800000001"}, format="json")
+            self.assertEqual(resp1.status_code, status.HTTP_200_OK)
+
+            resp2 = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": "9800000002"}, format="json")
+            self.assertEqual(resp2.status_code, status.HTTP_200_OK)
+
+            resp3 = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": "9800000003"}, format="json")
+            self.assertEqual(resp3.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+            from notifications.services.sms_email_service import is_daily_cap_exceeded
+            self.assertFalse(is_daily_cap_exceeded())
+
+    def test_otp_hourly_cap_blocks_otps(self):
+        with override_settings(OTP_HOURLY_CAP=1):
+            resp1 = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": "9800000001"}, format="json")
+            self.assertEqual(resp1.status_code, status.HTTP_200_OK)
+
+            resp2 = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": "9800000002"}, format="json")
+            self.assertEqual(resp2.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+
+class TwoFactorBackupAndRecoveryTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        self.super_admin = User.objects.create_user(
+            username="admin_2fa_test",
+            password="Password123!",
+            role=User.Role.SUPER_ADMIN,
+            is_staff=True,
+            is_superuser=True
+        )
+
+    def test_setup_generates_10_backup_codes_and_login_with_backup_code(self):
+        self.client.force_authenticate(user=self.super_admin)
+        resp = self.client.post("/api/v1/auth/2fa/setup/")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertIn("backup_codes", resp.data)
+        backup_codes = resp.data["backup_codes"]
+        self.assertEqual(len(backup_codes), 10)
+
+        self.super_admin.refresh_from_db()
+        self.assertEqual(len(self.super_admin.totp_backup_codes), 10)
+
+        first_code = backup_codes[0]
+        verify_resp = self.client.post("/api/v1/auth/2fa/verify/", {"code": first_code}, format="json")
+        self.assertEqual(verify_resp.status_code, status.HTTP_200_OK)
+        self.assertIn("tokens", verify_resp.data)
+
+        self.super_admin.refresh_from_db()
+        self.assertEqual(len(self.super_admin.totp_backup_codes), 9)
+
+        reuse_resp = self.client.post("/api/v1/auth/2fa/verify/", {"code": first_code}, format="json")
+        self.assertEqual(reuse_resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_reset_totp_management_command(self):
+        self.super_admin.totp_secret = "JBSWY3DPEHPK3PXP"
+        self.super_admin.is_totp_enabled = True
+        self.super_admin.generate_totp_backup_codes(10)
+        self.super_admin.save()
+
+        call_command("reset_totp", username=self.super_admin.username)
+
+        self.super_admin.refresh_from_db()
+        self.assertFalse(self.super_admin.is_totp_enabled)
+        self.assertIsNone(self.super_admin.totp_secret)
+        self.assertEqual(len(self.super_admin.totp_backup_codes), 0)
+
+        audit = AuditLog.objects.filter(action="2FA_RESET", target_id=str(self.super_admin.id)).first()
+        self.assertIsNotNone(audit)
+        self.assertEqual(audit.details.get("username"), self.super_admin.username)
+

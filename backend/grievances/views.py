@@ -226,8 +226,11 @@ class ComplaintSubmitView(generics.CreateAPIView):
 from rest_framework.throttling import AnonRateThrottle
 
 class ComplaintTrackThrottle(AnonRateThrottle):
-    rate = '30/minute'
     scope = 'tracking'
+
+    def get_rate(self):
+        import os
+        return os.environ.get('TRACKING_THROTTLE_RATE', '30/minute')
 
 class ComplaintTrackView(generics.RetrieveAPIView):
     """

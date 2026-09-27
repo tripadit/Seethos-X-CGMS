@@ -29,6 +29,9 @@ class CgmsTestRunner(DiscoverRunner):
         settings.WHATSAPP_USE_MOCK = True
         settings.CELERY_TASK_ALWAYS_EAGER = True
         settings.CELERY_TASK_STORE_EAGER_RESULT = True
+        settings.SMS_ALLOWLIST = []
+        from django.core.cache import cache
+        cache.clear()
         # Install network block on sparrowsms.com
         requests.sessions.Session.send = _guarded_session_send
 

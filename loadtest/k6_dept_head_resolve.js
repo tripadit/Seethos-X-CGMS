@@ -16,7 +16,7 @@ export const options = {
 };
 
 const BASE_URL = __ENV.TARGET_URL || 'http://127.0.0.1:8000';
-const STAFF_USER = __ENV.STAFF_USER || 'head_roads';
+const STAFF_USER = __ENV.STAFF_USER || 'dept-admin';
 const STAFF_PASS = __ENV.STAFF_PASS || 'SecurePass123!';
 
 export function setup() {
@@ -48,7 +48,7 @@ export default function (data) {
   };
 
   // 1. Department Head lists assigned complaints (Paginated, N+1 optimized)
-  const listRes = http.get(`${BASE_URL}/api/v1/grievances/?page=1&page_size=20&status=ASSIGNED`, authParams);
+  const listRes = http.get(`${BASE_URL}/api/v1/grievances/?page=1&page_size=20`, authParams);
   check(listRes, {
     'staff list status 200': (r) => r.status === 200,
   });

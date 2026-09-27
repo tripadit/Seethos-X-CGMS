@@ -20,6 +20,8 @@ from masterdata.tasks import perform_database_backup
 
 class CGMSCoreSystemTests(TestCase):
     def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
         self.client = APIClient()
 
         # Seed Budhanilkantha Municipality 13 official wards from survey GeoJSON
@@ -92,7 +94,7 @@ class CGMSCoreSystemTests(TestCase):
     # Test 1: OTP flow issuing a working JWT session
     # -------------------------------------------------------------
     def test_01_otp_flow_issues_working_jwt_session(self):
-        test_phone = '+9779800000003'
+        test_phone = '9800000003'
 
         # 1. Request OTP
         req_res = self.client.post('/api/v1/auth/citizen/request-otp/', {'phone': test_phone})
@@ -326,7 +328,7 @@ class CGMSCoreSystemTests(TestCase):
     # -------------------------------------------------------------
     def test_08_department_phone_change_requires_confirmation(self):
         self.client.force_authenticate(user=self.admin)
-        new_phone = '+9779800000005'
+        new_phone = '9800000005'
 
         # 1. Request phone change
         req_res = self.client.post(f'/api/v1/departments/{self.dept_roads.id}/request-phone-change/', {

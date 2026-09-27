@@ -28,6 +28,35 @@ class User(AbstractUser):
     totp_secret = models.CharField(max_length=64, blank=True, null=True)
     is_totp_enabled = models.BooleanField(default=False)
     totp_setup_required = models.BooleanField(default=False)
+    totp_backup_codes = models.JSONField(default=list, blank=True)
+
+    def generate_totp_backup_codes(self, count=10):
+        """
+        Generates `count` random 8-character backup codes.
+        Stores SHA-256 hashes in self.totp_backup_codes.
+        Returns the list of plain-text codes to be shown once to the user.
+        """
+        import secrets
+        import hashlib
+        plain_codes = [secrets.token_hex(4).upper() for _ in range(count)]
+        self.totp_backup_codes = [hashlib.sha256(c.encode('utf-8')).hexdigest() for c in plain_codes]
+        return plain_codes
+
+    def verify_and_consume_backup_code(self, code: str) -> bool:
+        """
+        Verifies if code matches any stored hash in totp_backup_codes.
+        If matched, consumes (removes) it and saves the user.
+        """
+        import hashlib
+        if not code or not self.totp_backup_codes:
+            return False
+        clean = code.strip().upper().replace('-', '')
+        code_hash = hashlib.sha256(clean.encode('utf-8')).hexdigest()
+        if code_hash in self.totp_backup_codes:
+            self.totp_backup_codes.remove(code_hash)
+            self.save(update_fields=['totp_backup_codes'])
+            return True
+        return False
 
     def is_locked(self):
         if self.locked_until and timezone.now() < self.locked_until:

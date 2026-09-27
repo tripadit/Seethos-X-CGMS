@@ -20,16 +20,22 @@ from django_ratelimit.core import is_ratelimited
 
 def get_phone_ratelimit_key(group, request):
     """
-    Extracts the phone number from the request data for per-phone rate limiting.
-    Falls back to remote IP if phone number is not available.
+    Extracts the normalized 10-digit phone number from the request data for per-phone rate limiting.
+    Falls back to secure client IP if phone number is not available or invalid.
     """
+    from cgms_project.utils import get_client_ip
+    from notifications.services.sms_email_service import normalize_sparrow_phone
     phone = ''
     if hasattr(request, 'data') and isinstance(request.data, dict):
         phone = request.data.get('phone', '')
     phone = str(phone).strip()
     if phone:
-        return f"phone:{phone}"
-    return f"ip:{request.META.get('REMOTE_ADDR', 'unknown')}"
+        try:
+            clean = normalize_sparrow_phone(phone)
+            return f"phone:{clean}"
+        except Exception:
+            return f"phone:{phone}"
+    return f"ip:{get_client_ip(request)}"
 
 
 class CitizenRequestOTPView(views.APIView):
@@ -49,6 +55,25 @@ class CitizenRequestOTPView(views.APIView):
         }
     )
     def post(self, request):
+        from notifications.services.sms_email_service import check_otp_caps, normalize_sparrow_phone
+        from cgms_project.utils import get_client_ip_key
+
+        # 1. Global SMS & OTP Quota Caps Check
+        cap_exceeded, cap_reason = check_otp_caps()
+        if cap_exceeded:
+            return Response(
+                {'error': 'OTP request limit reached for the municipality. Please try again later.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+
+        # 2. Extract and normalize phone to 10 digits BEFORE rate limiting & storing
+        raw_phone = request.data.get('phone', '') if hasattr(request, 'data') and isinstance(request.data, dict) else ''
+        try:
+            clean_phone = normalize_sparrow_phone(str(raw_phone))
+        except ValueError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        # 3. Per-phone Rate Limiting
         rate = getattr(settings, 'OTP_REQUEST_RATE_LIMIT', '5/h')
         if is_ratelimited(
             request=request,
@@ -62,14 +87,15 @@ class CitizenRequestOTPView(views.APIView):
                 status=status.HTTP_429_TOO_MANY_REQUESTS
             )
 
-        # IP rate limiting: 10 per hour (enforced outside test suite)
+        # 4. IP rate limiting: 10 per hour (enforced outside test suite)
         import sys
         if 'test' not in sys.argv:
+            ip_rate = getattr(settings, 'OTP_IP_RATE_LIMIT', '10/h')
             if is_ratelimited(
                 request=request,
                 group='citizen_otp_ip',
-                key='ip',
-                rate='10/h',
+                key=get_client_ip_key,
+                rate=ip_rate,
                 increment=True
             ):
                 return Response(
@@ -79,14 +105,11 @@ class CitizenRequestOTPView(views.APIView):
 
         serializer = OTPRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        raw_phone = serializer.validated_data['phone']
-        from notifications.services.sms_email_service import normalize_sparrow_phone
-        try:
-            clean_phone = normalize_sparrow_phone(raw_phone)
-        except ValueError as e:
-            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-        otp = OTPRequest.generate_otp(phone=raw_phone, purpose=OTPRequest.Purpose.CITIZEN_AUTH)
+        otp = OTPRequest.generate_otp(phone=clean_phone, purpose=OTPRequest.Purpose.CITIZEN_AUTH)
+        from notifications.services.sms_email_service import increment_otp_counts, increment_daily_sms_count
+        increment_otp_counts()
+        increment_daily_sms_count()
         
         # Async notification dispatch via Celery using SMS template
         from notifications.sms_templates import citizen_otp_template
@@ -99,7 +122,7 @@ class CitizenRequestOTPView(views.APIView):
 
         resp_data = {
             'message': 'Verification code sent to your phone via SMS.',
-            'phone': raw_phone,
+            'phone': clean_phone,
         }
         if getattr(settings, 'DEBUG', False) is True and getattr(settings, 'SPARROW_SMS_USE_MOCK', False) is True:
             resp_data['debug_otp'] = otp.code
@@ -126,6 +149,15 @@ class CitizenVerifyOTPView(views.APIView):
         }
     )
     def post(self, request):
+        from notifications.services.sms_email_service import normalize_sparrow_phone
+
+        # 1. Normalize phone to 10 digits BEFORE rate limiting & verification
+        raw_phone = request.data.get('phone', '') if hasattr(request, 'data') and isinstance(request.data, dict) else ''
+        try:
+            clean_phone = normalize_sparrow_phone(str(raw_phone))
+        except ValueError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
         rate = getattr(settings, 'OTP_VERIFY_RATE_LIMIT', '5/15m')
         if is_ratelimited(
             request=request,
@@ -141,12 +173,11 @@ class CitizenVerifyOTPView(views.APIView):
 
         serializer = OTPVerifySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        phone = serializer.validated_data['phone']
         code = serializer.validated_data['code']
         full_name = serializer.validated_data.get('full_name', '').strip()
 
         latest_otp = OTPRequest.objects.filter(
-            Q(phone=phone) | Q(phone=phone[-10:]) | Q(phone=f'+977{phone[-10:]}'),
+            Q(phone=clean_phone) | Q(phone=clean_phone[-10:]) | Q(phone=f'+977{clean_phone[-10:]}'),
             purpose=OTPRequest.Purpose.CITIZEN_AUTH,
             is_verified=False
         ).order_by('-created_at').first()
@@ -178,12 +209,12 @@ class CitizenVerifyOTPView(views.APIView):
             )
 
         # Create or fetch Citizen and User record
-        canonical_username = f"citizen_{phone[-10:]}"
-        user = User.objects.filter(Q(phone=phone) | Q(username=canonical_username) | Q(phone=phone[-10:])).first()
+        canonical_username = f"citizen_{clean_phone}"
+        user = User.objects.filter(Q(phone=clean_phone) | Q(username=canonical_username) | Q(phone=clean_phone[-10:])).first()
         if not user:
             user = User.objects.create(
                 username=canonical_username,
-                phone=phone,
+                phone=clean_phone,
                 role=User.Role.CITIZEN,
                 first_name=full_name or 'Citizen',
                 is_phone_verified=True,
@@ -191,7 +222,7 @@ class CitizenVerifyOTPView(views.APIView):
         else:
             user.is_phone_verified = True
             if not user.phone:
-                user.phone = phone
+                user.phone = clean_phone
             if full_name and user.first_name != full_name:
                 user.first_name = full_name
             user.save(update_fields=['is_phone_verified', 'phone', 'first_name'])
@@ -200,12 +231,12 @@ class CitizenVerifyOTPView(views.APIView):
         preferred_language = serializer.validated_data.get('preferred_language', 'en')
         now = timezone.now()
 
-        citizen = Citizen.objects.filter(Q(user=user) | Q(phone=phone) | Q(phone=phone[-10:])).first()
+        citizen = Citizen.objects.filter(Q(user=user) | Q(phone=clean_phone) | Q(phone=clean_phone[-10:])).first()
         if not citizen:
             citizen = Citizen.objects.create(
                 user=user,
-                phone=phone,
-                full_name=full_name or user.get_full_name() or f"Citizen {phone[-4:]}",
+                phone=clean_phone,
+                full_name=full_name or user.get_full_name() or f"Citizen {clean_phone[-4:]}",
                 whatsapp_consent=whatsapp_consent,
                 whatsapp_consent_at=now if whatsapp_consent else None,
                 preferred_language=preferred_language,
@@ -235,7 +266,7 @@ class CitizenVerifyOTPView(views.APIView):
 
         # Issue JWT tokens
         refresh = RefreshToken.for_user(user)
-        refresh['phone'] = phone
+        refresh['phone'] = clean_phone
         refresh['role'] = user.role
         refresh['citizen_id'] = citizen.id
 
@@ -369,7 +400,8 @@ class StaffChangePasswordView(views.APIView):
             logger.warning(f"Error revoking tokens on password change for {user}: {e}")
 
         from masterdata.models import AuditLog
-        ip_addr = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', '')).split(',')[0].strip()
+        from cgms_project.utils import get_client_ip
+        ip_addr = get_client_ip(request)
         AuditLog.objects.create(
             action=AuditLog.Action.PASSWORD_RESET,
             performed_by=user,
@@ -399,7 +431,8 @@ class StaffLogoutView(views.APIView):
                 logger.warning(f"Error blacklisting refresh token: {e}")
 
         from masterdata.models import AuditLog
-        ip_addr = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', '')).split(',')[0].strip()
+        from cgms_project.utils import get_client_ip
+        ip_addr = get_client_ip(request)
         AuditLog.objects.create(
             action='LOGOUT',
             performed_by=request.user,
@@ -412,7 +445,7 @@ class StaffLogoutView(views.APIView):
 
 
 class TwoFactorSetupView(views.APIView):
-    """Initiates TOTP 2FA setup: returns base32 secret and provisioning URI."""
+    """Initiates TOTP 2FA setup: returns base32 secret, provisioning URI, and 10 one-time recovery backup codes."""
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
@@ -432,22 +465,30 @@ class TwoFactorSetupView(views.APIView):
         if not user:
             return Response({'error': 'Invalid or expired session. Please log in again.'}, status=status.HTTP_401_UNAUTHORIZED)
 
-        if not user.totp_secret:
-            user.totp_secret = pyotp.random_base32()
-            user.save(update_fields=['totp_secret'])
+        backup_codes = None
+        if not user.totp_secret or not user.totp_backup_codes:
+            if not user.totp_secret:
+                user.totp_secret = pyotp.random_base32()
+            backup_codes = user.generate_totp_backup_codes(count=10)
+            user.save(update_fields=['totp_secret', 'totp_backup_codes'])
 
         totp = pyotp.TOTP(user.totp_secret)
         uri = totp.provisioning_uri(name=user.username, issuer_name='Budhanilkantha CGMS')
 
-        return Response({
+        resp_data = {
             'totp_secret': user.totp_secret,
             'provisioning_uri': uri,
             'temp_token': temp_token
-        }, status=status.HTTP_200_OK)
+        }
+        if backup_codes:
+            resp_data['backup_codes'] = backup_codes
+            resp_data['backup_codes_notice'] = 'Save these 10 one-time recovery codes in a secure location. They will not be displayed again.'
+
+        return Response(resp_data, status=status.HTTP_200_OK)
 
 
 class TwoFactorVerifyView(views.APIView):
-    """Verifies TOTP 6-digit code and activates 2FA or completes login."""
+    """Verifies TOTP 6-digit code or one-time recovery backup code and activates 2FA or completes login."""
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
@@ -472,13 +513,31 @@ class TwoFactorVerifyView(views.APIView):
             return Response({'error': 'Two-factor authentication has not been initialized.'}, status=status.HTTP_400_BAD_REQUEST)
 
         totp = pyotp.TOTP(user.totp_secret)
-        if not totp.verify(totp_code, valid_window=1):
-            return Response({'error': 'Invalid two-factor authentication code.'}, status=status.HTTP_400_BAD_REQUEST)
+        is_totp_valid = totp.verify(totp_code, valid_window=1)
+        used_backup_code = False
+
+        if not is_totp_valid:
+            if user.verify_and_consume_backup_code(totp_code):
+                used_backup_code = True
+            else:
+                return Response({'error': 'Invalid two-factor authentication code or recovery code.'}, status=status.HTTP_400_BAD_REQUEST)
 
         # Activate 2FA on user
         user.is_totp_enabled = True
         user.totp_setup_required = False
         user.save(update_fields=['is_totp_enabled', 'totp_setup_required'])
+
+        if used_backup_code:
+            from masterdata.models import AuditLog
+            from cgms_project.utils import get_client_ip
+            AuditLog.objects.create(
+                action='2FA_BACKUP_CODE_USED',
+                performed_by=user,
+                target_entity="User",
+                target_id=str(user.id),
+                ip_address=get_client_ip(request),
+                details={"username": user.username, "remaining_codes": len(user.totp_backup_codes)}
+            )
 
         if temp_token:
             cache.delete(f"2fa_temp_{temp_token}")

@@ -304,3 +304,70 @@ class SuperAdminPowersTests(TestCase):
             target_id=complaint.token
         ).first()
         self.assertIsNotNone(audit)
+
+
+class PartnerAPIRateLimitAndLoggingTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        self.partner_key_obj, self.raw_key = PartnerAPIKey.create_key(
+            name="Municipal Partner App Test"
+        )
+
+    def test_50_otp_requests_for_50_phones_through_one_key_succeed_and_6th_on_same_phone_gets_429(self):
+        # 50 OTP requests for 50 different phones through one partner key from one IP all succeed
+        partner_ip = "198.51.100.42"
+        for i in range(50):
+            phone = f"980000{i:04d}"
+            resp = self.client.post(
+                "/api/partner/v1/otp/request/",
+                {"phone": phone},
+                format="json",
+                HTTP_X_API_KEY=self.raw_key,
+                REMOTE_ADDR=partner_ip
+            )
+            self.assertEqual(
+                resp.status_code,
+                status.HTTP_200_OK,
+                f"Request {i+1} failed for phone {phone}: {resp.data}"
+            )
+
+        # Now test 6th request for the same phone in an hour gets 429
+        test_phone = "9800099999"
+        for i in range(5):
+            resp = self.client.post(
+                "/api/partner/v1/otp/request/",
+                {"phone": test_phone},
+                format="json",
+                HTTP_X_API_KEY=self.raw_key,
+                REMOTE_ADDR=partner_ip
+            )
+            self.assertEqual(
+                resp.status_code,
+                status.HTTP_200_OK,
+                f"Request {i+1} failed for phone {test_phone}: {resp.data}"
+            )
+
+        # 6th request for the same phone gets 429
+        resp = self.client.post(
+            "/api/partner/v1/otp/request/",
+            {"phone": test_phone},
+            format="json",
+            HTTP_X_API_KEY=self.raw_key,
+            REMOTE_ADDR=partner_ip
+        )
+        self.assertEqual(resp.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+        self.assertEqual(resp.data.get("error", {}).get("code"), "RATE_LIMIT_EXCEEDED")
+
+    def test_partner_x_end_user_ip_is_logged_in_audit_log(self):
+        resp = self.client.get(
+            "/api/partner/v1/categories/",
+            HTTP_X_API_KEY=self.raw_key,
+            HTTP_X_END_USER_IP="203.0.113.123",
+            REMOTE_ADDR="198.51.100.42"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        audit = AuditLog.objects.filter(target_entity="PartnerAPI").order_by('-id').first()
+        self.assertIsNotNone(audit)
+        self.assertEqual(audit.details.get("end_user_ip"), "203.0.113.123")
+

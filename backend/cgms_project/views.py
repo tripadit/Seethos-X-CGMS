@@ -33,9 +33,16 @@ def health_check_view(request):
     Checks:
     1. PostgreSQL PostGIS database connectivity.
     2. Redis cache connectivity.
-    3. Celery worker responsiveness.
+    3. Celery worker responsiveness (1.0s timeout).
+    Results cached in Redis for 30 seconds to maintain sub-millisecond p90 latency.
     Returns HTTP 200 if all pass, or HTTP 503 if any dependency is degraded.
     """
+    HEALTH_CACHE_KEY = 'cgms_health_deep_check_cache'
+    cached_health = cache.get(HEALTH_CACHE_KEY)
+    if cached_health:
+        http_status = status.HTTP_200_OK if cached_health.get('status') == 'healthy' else status.HTTP_503_SERVICE_UNAVAILABLE
+        return Response(cached_health, status=http_status)
+
     health = {
         'status': 'healthy',
         'timestamp': time.time(),
@@ -71,22 +78,25 @@ def health_check_view(request):
         health['services']['redis'] = {'status': 'down', 'error': str(e)}
         all_healthy = False
 
-    # 3. Celery Check
+    # 3. Celery Check (Short 1.0s timeout worker ping)
     try:
-        from notifications.tasks import get_celery_worker_sms_mode
-        # Quick delay & get to confirm active celery worker
-        res = get_celery_worker_sms_mode.delay().get(timeout=3)
-        health['services']['celery'] = {'status': 'up', 'mock_mode': res, 'message': 'Celery worker responsive'}
+        from cgms_project.celery import app as celery_app
+        ping_res = celery_app.control.ping(timeout=1.0)
+        if ping_res and any('pong' in str(v).lower() for p in ping_res for v in p.values()):
+            health['services']['celery'] = {'status': 'up', 'workers': len(ping_res), 'message': 'Celery worker responsive'}
+        else:
+            health['services']['celery'] = {'status': 'down', 'message': 'No Celery worker responded to ping'}
+            if not getattr(settings, 'DEBUG', False):
+                all_healthy = False
     except Exception as e:
-        # Worker might be busy or offline
         health['services']['celery'] = {'status': 'degraded', 'error': str(e)}
-        # In development/offline, Celery degraded shouldn't necessarily fail external HTTP probes
-        # but mark in health status
         if not getattr(settings, 'DEBUG', False):
             all_healthy = False
 
     if not all_healthy:
         health['status'] = 'unhealthy'
+        cache.set(HEALTH_CACHE_KEY, health, timeout=10)  # Shorter cache for unhealthy
         return Response(health, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
+    cache.set(HEALTH_CACHE_KEY, health, timeout=30)
     return Response(health, status=status.HTTP_200_OK)

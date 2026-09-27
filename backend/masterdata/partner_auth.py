@@ -59,7 +59,8 @@ class HasPartnerAPIKey(permissions.BasePermission):
             })
 
         # 2. IP Allowlist Check
-        client_ip = request.META.get('HTTP_X_FORWARDED_FOR', request.META.get('REMOTE_ADDR', '')).split(',')[0].strip()
+        from cgms_project.utils import get_client_ip, get_end_user_ip
+        client_ip = get_client_ip(request)
         if key_obj.ip_allowlist:
             allowed = [ip.strip() for ip in key_obj.ip_allowlist.split(',') if ip.strip()]
             if allowed and client_ip not in allowed:
@@ -115,16 +116,19 @@ class HasPartnerAPIKey(permissions.BasePermission):
         request.partner_key = key_obj
 
         # Log partner call in AuditLog
+        end_user_ip = get_end_user_ip(request) if request.META.get('HTTP_X_END_USER_IP') else None
         AuditLog.objects.create(
             action=AuditLog.Action.API_KEY_ACTION,
             target_entity="PartnerAPI",
             target_id=key_obj.prefix,
+            ip_address=client_ip,
             details={
                 'path': request.path,
                 'method': request.method,
                 'key_name': key_obj.name,
                 'key_type': key_obj.key_type,
-                'ip': client_ip
+                'ip': client_ip,
+                'end_user_ip': end_user_ip
             }
         )
 

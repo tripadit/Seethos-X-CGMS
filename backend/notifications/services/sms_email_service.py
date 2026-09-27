@@ -74,6 +74,86 @@ def is_daily_cap_exceeded() -> bool:
     return get_daily_sms_count() >= cap
 
 
+def get_otp_daily_count() -> int:
+    """Returns the total OTP SMS dispatched today."""
+    today = timezone.now().strftime('%Y-%m-%d')
+    return int(cache.get(f"cgms_otp_daily_count_{today}", 0))
+
+
+def get_otp_hourly_count() -> int:
+    """Returns the total OTP SMS dispatched in the current hour."""
+    now_str = timezone.now().strftime('%Y-%m-%d_%H')
+    return int(cache.get(f"cgms_otp_hourly_count_{now_str}", 0))
+
+
+def increment_otp_counts(parts: int = 1) -> None:
+    """Increments the hourly and daily OTP counters atomically in Redis."""
+    today = timezone.now().strftime('%Y-%m-%d')
+    now_str = timezone.now().strftime('%Y-%m-%d_%H')
+    daily_key = f"cgms_otp_daily_count_{today}"
+    hourly_key = f"cgms_otp_hourly_count_{now_str}"
+    try:
+        cache.incr(daily_key, parts)
+    except Exception:
+        val = int(cache.get(daily_key, 0)) + parts
+        cache.set(daily_key, val, timeout=86400 * 2)
+    try:
+        cache.incr(hourly_key, parts)
+    except Exception:
+        val = int(cache.get(hourly_key, 0)) + parts
+        cache.set(hourly_key, val, timeout=7200)
+
+
+def alert_super_admin_cap(reason: str) -> None:
+    """Alerts the super admin when SMS or OTP quota caps are hit."""
+    super_admin_phone = getattr(settings, 'SUPER_ADMIN_PHONE', '9705689558')
+    logger.error(f"[SMS/OTP Cap Alert] Alerting Super Admin {super_admin_phone}: {reason}")
+    try:
+        send_sparrow_sms(
+            recipient=super_admin_phone,
+            message_type='SMS_CAP_ALERT',
+            content=f"URGENT: CGMS Alert - {reason}"
+        )
+    except Exception as ex:
+        logger.error(f"Failed to alert super admin: {ex}")
+
+
+def check_otp_caps():
+    """
+    Checks if OTP daily, hourly cap, or overall SMS daily cap has been exceeded.
+    Returns (exceeded: bool, reason: str or None).
+    Alerts super admin once per window when exceeded.
+    """
+    sms_daily_cap = int(getattr(settings, 'SMS_DAILY_CAP', 2000))
+    if get_daily_sms_count() >= sms_daily_cap:
+        today = timezone.now().strftime('%Y-%m-%d')
+        alert_key = f"cgms_sms_cap_alerted_{today}"
+        if not cache.get(alert_key):
+            cache.set(alert_key, True, timeout=86400)
+            alert_super_admin_cap(f"Global daily SMS limit ({sms_daily_cap}) reached.")
+        return True, "SMS_DAILY_CAP_EXCEEDED"
+
+    otp_daily_cap = int(getattr(settings, 'OTP_DAILY_CAP', 1000))
+    if get_otp_daily_count() >= otp_daily_cap:
+        today = timezone.now().strftime('%Y-%m-%d')
+        alert_key = f"cgms_otp_daily_cap_alerted_{today}"
+        if not cache.get(alert_key):
+            cache.set(alert_key, True, timeout=86400)
+            alert_super_admin_cap(f"Global daily OTP limit ({otp_daily_cap}) reached.")
+        return True, "OTP_DAILY_CAP_EXCEEDED"
+
+    otp_hourly_cap = int(getattr(settings, 'OTP_HOURLY_CAP', 200))
+    if get_otp_hourly_count() >= otp_hourly_cap:
+        now_str = timezone.now().strftime('%Y-%m-%d_%H')
+        alert_key = f"cgms_otp_hourly_cap_alerted_{now_str}"
+        if not cache.get(alert_key):
+            cache.set(alert_key, True, timeout=3600)
+            alert_super_admin_cap(f"Global hourly OTP limit ({otp_hourly_cap}) reached.")
+        return True, "OTP_HOURLY_CAP_EXCEEDED"
+
+    return False, None
+
+
 def calculate_sms_parts(text: str) -> int:
     """
     Calculates telecom billable SMS parts based on GSM-7 vs UCS-2 encoding.
@@ -219,9 +299,11 @@ def send_sparrow_sms(
         }
 
     # 4. Configurable Mock Mode (offline testing / CI without burning credits)
+    is_otp_msg = ('OTP' in message_type or message_type in ['CITIZEN_LOGIN_OTP', 'DEPT_PHONE_CONFIRM'])
     if use_mock or not token:
         if getattr(settings, 'MOCK_SPARROW_SMS_SUCCESS', True):
-            increment_daily_sms_count(sms_parts)
+            if not is_otp_msg:
+                increment_daily_sms_count(sms_parts)
             logger.info(f"[Sparrow SMS Mock Success] Dispatched SMS to {clean_recipient} ({sms_parts} parts)")
             return {
                 'success': True,
@@ -272,6 +354,8 @@ def send_sparrow_sms(
 
             # Sparrow Success: HTTP 200 with response_code 200
             if resp.status_code == 200 and response_code == 200:
+                if not is_otp_msg:
+                    increment_daily_sms_count(sms_parts)
                 logger.info(f"[Sparrow SMS Sent] Queued to {clean_recipient}: {data.get('response', 'Success')}")
                 return {
                     'success': True,

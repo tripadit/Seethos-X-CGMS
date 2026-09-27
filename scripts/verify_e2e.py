@@ -382,6 +382,8 @@ def verify_all():
             "code": p_otp,
             "full_name": "Partner Citizen"
         }, headers=partner_headers)
+        if p_ver_res.status_code != 200:
+            print(f"Partner verify failed: status={p_ver_res.status_code}, text={p_ver_res.text}")
         assert p_ver_res.status_code == 200
         p_user_info = p_ver_res.json().get('user', {})
         if p_user_info.get('id'):

@@ -37,10 +37,27 @@ export default function () {
   );
 
   check(otpReqRes, {
-    'otp requested (200 or 429)': (r) => r.status === 200 || r.status === 429,
+    'otp requested (200)': (r) => r.status === 200,
   });
 
   if (otpReqRes.status !== 200) {
+    sleep(2);
+    return;
+  }
+
+  const debugOtp = otpReqRes.json('debug_otp') || '123456';
+  const verifyRes = http.post(
+    `${BASE_URL}/api/v1/auth/citizen/verify-otp/`,
+    JSON.stringify({ phone: testPhone, code: debugOtp }),
+    { headers: { 'Content-Type': 'application/json' } }
+  );
+
+  check(verifyRes, {
+    'otp verified (200)': (r) => r.status === 200,
+  });
+
+  const token = verifyRes.json('tokens.access');
+  if (!token) {
     sleep(2);
     return;
   }
@@ -52,7 +69,6 @@ export default function () {
     description: `Automated load test grievance description submitted by simulated VU ${vuId} during k6 stress test.`,
     latitude: '27.7781',
     longitude: '85.3582',
-    manual_ward_id: '1',
     language: 'en',
     image: mockJpeg,
   };
@@ -60,11 +76,12 @@ export default function () {
   const submitRes = http.post(`${BASE_URL}/api/v1/grievances/submit/`, payload, {
     headers: {
       'User-Agent': 'k6-loadtest-citizen/1.0',
+      'Authorization': `Bearer ${token}`,
     },
   });
 
   check(submitRes, {
-    'complaint submitted (201 or 400)': (r) => r.status === 201 || r.status === 400,
+    'complaint submitted (201)': (r) => r.status === 201,
   });
 
   sleep(3);

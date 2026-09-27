@@ -112,9 +112,25 @@ class DepartmentViewSet(viewsets.ModelViewSet):
         - Department head_phone is NOT updated until confirmed!
         """
         dept = self.get_object()
-        new_phone = request.data.get('new_phone', '').strip()
-        if not new_phone:
+        raw_phone = request.data.get('new_phone', '').strip()
+        if not raw_phone:
             return Response({'error': 'New phone number is required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        from notifications.services.sms_email_service import (
+            check_otp_caps, normalize_sparrow_phone,
+            increment_otp_counts, increment_daily_sms_count
+        )
+        cap_exceeded, cap_reason = check_otp_caps()
+        if cap_exceeded:
+            return Response(
+                {'error': 'OTP request limit reached for the municipality. Please try again later.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+
+        try:
+            new_phone = normalize_sparrow_phone(raw_phone)
+        except ValueError as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
         # Generate OTP for department phone confirmation
         otp = OTPRequest.generate_otp(
@@ -122,6 +138,8 @@ class DepartmentViewSet(viewsets.ModelViewSet):
             purpose=OTPRequest.Purpose.DEPT_PHONE_CONFIRM,
             validity_minutes=15
         )
+        increment_otp_counts()
+        increment_daily_sms_count()
 
         # Record in contact history
         DepartmentContactHistory.objects.create(

@@ -29,6 +29,9 @@ CSRF_TRUSTED_ORIGINS = [
     ).split(',') if o.strip()
 ]
 
+# Trusted Reverse Proxies (only requests from these IPs have X-Forwarded-For / X-Real-IP trusted)
+TRUSTED_PROXIES = [p.strip() for p in os.environ.get('TRUSTED_PROXIES', '127.0.0.1,::1').split(',') if p.strip()]
+
 # Application definition
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -89,6 +92,9 @@ TEMPLATES = [
 WSGI_APPLICATION = 'cgms_project.wsgi.application'
 
 # Database configuration using PostGIS
+USE_PGBOUNCER = os.environ.get('USE_PGBOUNCER', 'false').lower() in ('1', 'true', 'yes')
+DB_PORT_VAL = os.environ.get('DB_PORT', '5432')
+
 DATABASES = {
     'default': {
         'ENGINE': 'django.contrib.gis.db.backends.postgis',
@@ -96,9 +102,10 @@ DATABASES = {
         'USER': os.environ.get('DB_USER', 'adittripathi'),
         'PASSWORD': os.environ.get('DB_PASSWORD', ''),
         'HOST': os.environ.get('DB_HOST', 'localhost'),
-        'PORT': os.environ.get('DB_PORT', '5432'),
+        'PORT': DB_PORT_VAL,
         'CONN_MAX_AGE': int(os.environ.get('DB_CONN_MAX_AGE', '60')),
         'CONN_HEALTH_CHECKS': True,
+        'DISABLE_SERVER_SIDE_CURSORS': USE_PGBOUNCER or (DB_PORT_VAL == '6432'),
     }
 }
 
@@ -184,8 +191,8 @@ REST_FRAMEWORK = {
         'rest_framework.throttling.UserRateThrottle',
     ],
     'DEFAULT_THROTTLE_RATES': {
-        'anon': '120/minute',
-        'user': '600/minute',
+        'anon': os.environ.get('REST_ANON_THROTTLE_RATE', '120/minute'),
+        'user': os.environ.get('REST_USER_THROTTLE_RATE', '600/minute'),
     },
 }
 
@@ -297,7 +304,14 @@ CACHES = {
 
 # OTP Rate Limiting Configuration (requests per phone number)
 OTP_REQUEST_RATE_LIMIT = os.environ.get('OTP_REQUEST_RATE_LIMIT', '5/h')
+OTP_IP_RATE_LIMIT = os.environ.get('OTP_IP_RATE_LIMIT', '10/h')
 OTP_VERIFY_RATE_LIMIT = os.environ.get('OTP_VERIFY_RATE_LIMIT', '5/15m')
+PARTNER_OTP_RATE_LIMIT_PER_KEY = os.environ.get('PARTNER_OTP_RATE_LIMIT_PER_KEY', '300/h')
+
+# Global SMS & OTP Rate and Safety Caps
+SMS_DAILY_CAP = int(os.environ.get('SMS_DAILY_CAP', 2000))
+OTP_DAILY_CAP = int(os.environ.get('OTP_DAILY_CAP', 1000))
+OTP_HOURLY_CAP = int(os.environ.get('OTP_HOURLY_CAP', 200))
 
 # Ward boundaries placeholder indicator
 WARDS_ARE_PLACEHOLDER = os.environ.get('WARDS_ARE_PLACEHOLDER', 'false').lower() in ('1', 'true', 'yes')

@@ -64,18 +64,41 @@ class PartnerOTPRequestView(views.APIView):
         responses={200: OpenApiResponse(description="OTP dispatched via SMS.")}
     )
     def post(self, request):
+        from notifications.services.sms_email_service import check_otp_caps, normalize_sparrow_phone
+
+        # 1. Global SMS & OTP Quota Caps Check
+        cap_exceeded, cap_reason = check_otp_caps()
+        if cap_exceeded:
+            return partner_error_response('RATE_LIMIT_EXCEEDED', 'Global OTP request limit reached. Please try again later.', status.HTTP_429_TOO_MANY_REQUESTS)
+
+        # 2. Normalize phone to 10 digits BEFORE rate limiting & storing
         raw_phone = request.data.get('phone', '').strip()
-        from notifications.services.sms_email_service import normalize_sparrow_phone
         try:
             phone = normalize_sparrow_phone(raw_phone)
         except ValueError as e:
             return partner_error_response('INVALID_PHONE', str(e))
 
-        rate = getattr(settings, 'OTP_REQUEST_RATE_LIMIT', '5/h')
-        if is_ratelimited(request=request, group='partner_otp_req', key=get_phone_ratelimit_key, rate=rate, increment=True):
+        # 3. Per-API-Key Rate Limit (e.g. 300/hour, no IP rate limit)
+        key_obj = getattr(request, 'partner_key', None)
+        key_rate = getattr(settings, 'PARTNER_OTP_RATE_LIMIT_PER_KEY', '300/h')
+        if key_obj:
+            def get_partner_key_bucket(group, req):
+                return f"partner_key:{key_obj.id}"
+            if is_ratelimited(request=request, group='partner_otp_key', key=get_partner_key_bucket, rate=key_rate, increment=True):
+                return partner_error_response('RATE_LIMIT_EXCEEDED', f'Partner API key OTP limit exceeded ({key_rate}).', status.HTTP_429_TOO_MANY_REQUESTS)
+
+        # 4. Per-Phone Rate Limit (5/hour) using normalized phone
+        phone_rate = getattr(settings, 'OTP_REQUEST_RATE_LIMIT', '5/h')
+        def get_partner_phone_bucket(group, req):
+            return f"phone:{phone}"
+        if is_ratelimited(request=request, group='partner_otp_phone', key=get_partner_phone_bucket, rate=phone_rate, increment=True):
             return partner_error_response('RATE_LIMIT_EXCEEDED', 'Too many OTP requests for this phone number. Please try again later.', status.HTTP_429_TOO_MANY_REQUESTS)
 
         otp = OTPRequest.generate_otp(phone=phone, purpose=OTPRequest.Purpose.CITIZEN_AUTH)
+        from notifications.services.sms_email_service import increment_otp_counts, increment_daily_sms_count
+        increment_otp_counts()
+        increment_daily_sms_count()
+
         msg = citizen_otp_template(otp=otp.code, language='en')
         send_notification_task.delay(
             recipient=phone,
@@ -101,12 +124,18 @@ class PartnerOTPVerifyView(views.APIView):
         responses={200: OpenApiResponse(description="Citizen tokens and profile returned.")}
     )
     def post(self, request):
-        phone = request.data.get('phone', '').strip().replace(' ', '').replace('-', '')
+        raw_phone = request.data.get('phone', '').strip()
         code = request.data.get('code', '').strip()
         full_name = request.data.get('full_name', '').strip()
 
-        if not phone or not code:
+        if not raw_phone or not code:
             return partner_error_response('VALIDATION_ERROR', 'Both phone and code are required.')
+
+        from notifications.services.sms_email_service import normalize_sparrow_phone
+        try:
+            phone = normalize_sparrow_phone(raw_phone)
+        except ValueError as e:
+            return partner_error_response('INVALID_PHONE', str(e))
 
         latest_otp = OTPRequest.objects.filter(
             Q(phone=phone) | Q(phone=phone[-10:]) | Q(phone=f'+977{phone[-10:]}'),
@@ -129,19 +158,42 @@ class PartnerOTPVerifyView(views.APIView):
             return partner_error_response('INVALID_CODE', f'Invalid verification code. {remaining} attempt(s) remaining.')
 
         # Create or fetch Citizen
-        user, _ = User.objects.get_or_create(
-            phone=phone,
-            defaults={
-                'username': f"citizen_{phone[-10:]}",
-                'role': User.Role.CITIZEN,
-                'first_name': full_name or 'Citizen',
-                'is_phone_verified': True,
-            }
-        )
-        citizen, _ = Citizen.objects.get_or_create(
-            user=user,
-            defaults={'phone': phone, 'full_name': full_name or f"Citizen {phone[-4:]}", 'whatsapp_consent': True}
-        )
+        canonical_username = f"citizen_{phone}"
+        user = User.objects.filter(
+            Q(phone=phone) | Q(username=canonical_username) | Q(phone=phone[-10:]) | Q(phone=f"+977{phone[-10:]}")
+        ).first()
+        if not user:
+            user = User.objects.create(
+                username=canonical_username,
+                phone=phone,
+                role=User.Role.CITIZEN,
+                first_name=full_name or 'Citizen',
+                is_phone_verified=True,
+            )
+        else:
+            user.is_phone_verified = True
+            if user.phone != phone:
+                user.phone = phone
+            if full_name and user.first_name != full_name:
+                user.first_name = full_name
+            user.save(update_fields=['is_phone_verified', 'phone', 'first_name'])
+
+        citizen = Citizen.objects.filter(
+            Q(user=user) | Q(phone=phone) | Q(phone=phone[-10:]) | Q(phone=f"+977{phone[-10:]}")
+        ).first()
+        if not citizen:
+            citizen = Citizen.objects.create(
+                user=user,
+                phone=phone,
+                full_name=full_name or f"Citizen {phone[-4:]}",
+                whatsapp_consent=True
+            )
+        else:
+            if citizen.phone != phone:
+                citizen.phone = phone
+            if full_name:
+                citizen.full_name = full_name
+            citizen.save(update_fields=['phone', 'full_name'])
 
         refresh = RefreshToken.for_user(user)
         refresh['phone'] = phone
