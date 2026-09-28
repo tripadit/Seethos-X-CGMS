@@ -168,6 +168,10 @@ class Complaint(models.Model):
     def longitude(self):
         return self.location.x if self.location else None
 
+    @property
+    def ward(self):
+        return self.effective_ward or self.manual_ward or self.detected_ward
+
     def can_reopen(self) -> bool:
         if self.status != self.Status.RESOLVED:
             return False
@@ -175,6 +179,8 @@ class Complaint(models.Model):
             return False
         reopen_cutoff = self.resolved_at + timedelta(days=settings.COMPLAINT_REOPEN_WINDOW_DAYS)
         return timezone.now() <= reopen_cutoff
+
+    can_citizen_reopen = can_reopen
 
 
 class ComplaintLink(models.Model):

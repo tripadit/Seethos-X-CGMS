@@ -8,7 +8,7 @@ from rest_framework import status
 from django.core.cache import cache
 
 from authentication.models import User, Citizen, OTPRequest
-from masterdata.models import Department, Category, AuditLog, PartnerAPIKey
+from masterdata.models import Department, Category, AuditLog, PartnerAPIKey, Ward
 from grievances.models import Complaint, ReassignmentLog
 
 
@@ -82,6 +82,20 @@ class PartnerAPIFlowTests(TestCase):
             default_reply_sla_hours=12
         )
         self.phone = "9800000001"
+
+        from django.contrib.gis.geos import Polygon
+        poly = Polygon([
+            (85.35, 27.75),
+            (85.36, 27.75),
+            (85.36, 27.76),
+            (85.35, 27.76),
+            (85.35, 27.75)
+        ])
+        for i in range(1, 14):
+            Ward.objects.get_or_create(
+                number=i,
+                defaults={'name': f"Ward {i}", 'boundary': poly}
+            )
 
     def test_full_partner_citizen_and_complaint_lifecycle(self):
         # 1. Partner requests OTP for citizen
@@ -158,6 +172,142 @@ class PartnerAPIFlowTests(TestCase):
         self.assertEqual(reopen_resp.data["status"], "UNDER_REVIEW")
         complaint.refresh_from_db()
         self.assertEqual(complaint.reopen_count, 1)
+
+    def test_partner_wards_list(self):
+        resp = self.client.get(
+            "/api/partner/v1/wards/",
+            HTTP_X_API_KEY=self.raw_key
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertIn("wards", resp.data)
+        wards = resp.data["wards"]
+        self.assertTrue(len(wards) >= 13)
+        ward_3 = next((w for w in wards if w["ward_number"] == 3), None)
+        self.assertIsNotNone(ward_3)
+        self.assertEqual(ward_3["name_en"], "Ward 3")
+        self.assertEqual(ward_3["name_ne"], "वडा नं. ३")
+
+    def test_partner_complaint_submission_with_ward_number(self):
+        # 1. Obtain authenticated citizen token
+        with override_settings(DEBUG=True):
+            otp_req = self.client.post(
+                "/api/partner/v1/otp/request/",
+                {"phone": "9800000003"},
+                HTTP_X_API_KEY=self.raw_key,
+                format="json"
+            )
+            self.assertEqual(otp_req.status_code, status.HTTP_200_OK)
+            code = otp_req.data.get("debug_otp")
+
+        verify_resp = self.client.post(
+            "/api/partner/v1/otp/verify/",
+            {"phone": "9800000003", "code": code, "full_name": "Ward 3 Citizen"},
+            HTTP_X_API_KEY=self.raw_key,
+            format="json"
+        )
+        self.assertEqual(verify_resp.status_code, status.HTTP_200_OK)
+        access_token = verify_resp.data["tokens"]["access"]
+        auth_header = f"Bearer {access_token}"
+
+        # 2. Submit complaint specifying ward_number=3
+        payload = {
+            "category_id": self.category.id,
+            "title": "Broken street lamp in Ward 3",
+            "description": "Street lamp near chowk has been flickering and off for two nights.",
+            "ward_number": 3
+        }
+        resp = self.client.post(
+            "/api/partner/v1/complaints/",
+            payload,
+            HTTP_X_API_KEY=self.raw_key,
+            HTTP_AUTHORIZATION=auth_header,
+            format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(resp.data["ward_number"], 3)
+        self.assertEqual(resp.data["ward"], 3)
+        token = resp.data["token"]
+
+        # Verify DB storage
+        complaint = Complaint.objects.get(token=token)
+        self.assertIsNotNone(complaint.manual_ward)
+        self.assertEqual(complaint.manual_ward.number, 3)
+        self.assertIsNotNone(complaint.effective_ward)
+        self.assertEqual(complaint.effective_ward.number, 3)
+        self.assertEqual(complaint.ward.number, 3)
+
+        # 3. Test citizen listing endpoint returns complaint with ward_number
+        list_resp = self.client.get(
+            "/api/partner/v1/complaints/",
+            HTTP_X_API_KEY=self.raw_key,
+            HTTP_AUTHORIZATION=auth_header
+        )
+        self.assertEqual(list_resp.status_code, status.HTTP_200_OK)
+        self.assertIn("complaints", list_resp.data)
+        item = next((c for c in list_resp.data["complaints"] if c["token"] == token), None)
+        self.assertIsNotNone(item)
+        self.assertEqual(item["ward_number"], 3)
+
+    def test_partner_token_refresh_and_staff_endpoint_protection(self):
+        # 1. Login via OTP to get tokens
+        with override_settings(DEBUG=True):
+            otp_req = self.client.post(
+                "/api/partner/v1/otp/request/",
+                {"phone": "9800000004"},
+                HTTP_X_API_KEY=self.raw_key,
+                format="json"
+            )
+            self.assertEqual(otp_req.status_code, status.HTTP_200_OK)
+            code = otp_req.data.get("debug_otp")
+
+        verify_resp = self.client.post(
+            "/api/partner/v1/otp/verify/",
+            {"phone": "9800000004", "code": code, "full_name": "Citizen Refresh Test"},
+            HTTP_X_API_KEY=self.raw_key,
+            format="json"
+        )
+        self.assertEqual(verify_resp.status_code, status.HTTP_200_OK)
+        orig_access = verify_resp.data["tokens"]["access"]
+        orig_refresh = verify_resp.data["tokens"]["refresh"]
+
+        # 2. Attempt refresh without X-API-Key (must fail 401)
+        no_key_resp = self.client.post(
+            "/api/partner/v1/token/refresh/",
+            {"refresh": orig_refresh},
+            format="json"
+        )
+        self.assertEqual(no_key_resp.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        # 3. Successful refresh with X-API-Key
+        refresh_resp = self.client.post(
+            "/api/partner/v1/token/refresh/",
+            {"refresh": orig_refresh},
+            HTTP_X_API_KEY=self.raw_key,
+            format="json"
+        )
+        self.assertEqual(refresh_resp.status_code, status.HTTP_200_OK)
+        self.assertIn("access", refresh_resp.data)
+        self.assertIn("refresh", refresh_resp.data)
+        new_access = refresh_resp.data["access"]
+        new_refresh = refresh_resp.data["refresh"]
+        self.assertNotEqual(orig_refresh, new_refresh)
+
+        # 4. Old refresh token is blacklisted and cannot be reused
+        reuse_resp = self.client.post(
+            "/api/partner/v1/token/refresh/",
+            {"refresh": orig_refresh},
+            HTTP_X_API_KEY=self.raw_key,
+            format="json"
+        )
+        self.assertEqual(reuse_resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(reuse_resp.data["error"]["code"], "INVALID_TOKEN")
+
+        # 5. Access token issued to citizen CANNOT reach staff-only endpoints
+        staff_resp = self.client.get(
+            "/api/v1/grievances/",
+            HTTP_AUTHORIZATION=f"Bearer {new_access}"
+        )
+        self.assertEqual(staff_resp.status_code, status.HTTP_403_FORBIDDEN)
 
 
 class SuperAdminPowersTests(TestCase):

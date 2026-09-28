@@ -378,6 +378,13 @@ def verify_all():
         assert cats_res.status_code == 200
         assert len(cats_res.json()["categories"]) > 0
 
+        # Wards list
+        wards_res = requests.get(f"{PARTNER_BASE_URL}/wards/", headers=partner_headers)
+        assert wards_res.status_code == 200
+        assert len(wards_res.json()["wards"]) >= 13
+        assert any(w.get("ward_number") == 3 for w in wards_res.json()["wards"])
+        print("SUCCESS: Partner wards list verified.")
+
         # Partner OTP request & verify
         p_otp_res = requests.post(f"{PARTNER_BASE_URL}/otp/request/", json={"phone": p_phone}, headers=partner_headers)
         assert p_otp_res.status_code == 200
@@ -399,22 +406,34 @@ def verify_all():
                 created_user_ids.append(p_cit_obj.user_id)
 
         p_access_token = p_ver_res.json()["tokens"]["access"]
+        p_refresh_token = p_ver_res.json()["tokens"]["refresh"]
         p_cit_headers = {"X-API-Key": raw_key, "Authorization": f"Bearer {p_access_token}"}
 
-        # Partner Submit Complaint
+        # Partner Token Refresh
+        p_refresh_res = requests.post(f"{PARTNER_BASE_URL}/token/refresh/", json={
+            "refresh": p_refresh_token
+        }, headers=partner_headers)
+        assert p_refresh_res.status_code == 200
+        assert "access" in p_refresh_res.json()
+        assert "refresh" in p_refresh_res.json()
+        print("SUCCESS: Partner token refresh verified.")
+
+        # Partner Submit Complaint (with ward_number=3)
         p_comp_res = requests.post(f"{PARTNER_BASE_URL}/complaints/", json={
             "category_id": cat_road.id,
             "title": "Partner reported road pothole",
             "description": "Hazardous road pothole submitted via Budhanilkantha Municipality mobile application.",
-            "latitude": 27.77,
-            "longitude": 85.37
+            "ward_number": 3
         }, headers=p_cit_headers)
         assert p_comp_res.status_code == 201
+        assert p_comp_res.json().get("ward_number") == 3
         p_token = p_comp_res.json()["token"]
         p_comp_obj = Complaint.objects.filter(token=p_token).first()
         if p_comp_obj:
             created_complaint_ids.append(p_comp_obj.id)
-        print(f"SUCCESS: Partner complaint submitted with token {p_token}.")
+            assert p_comp_obj.manual_ward and p_comp_obj.manual_ward.number == 3
+            assert p_comp_obj.effective_ward and p_comp_obj.effective_ward.number == 3
+        print(f"SUCCESS: Partner complaint submitted with token {p_token} and stored in Ward 3.")
 
         # Partner Track Complaint
         p_track_res = requests.get(f"{PARTNER_BASE_URL}/complaints/{p_token}/", headers=p_cit_headers)

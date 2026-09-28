@@ -9,13 +9,15 @@ from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 from rest_framework_simplejwt.tokens import RefreshToken, AccessToken
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 
 from authentication.models import User, Citizen, OTPRequest
 from authentication.serializers import OTPRequestSerializer
 from authentication.views import is_ratelimited, get_phone_ratelimit_key
-from masterdata.models import Category
+from masterdata.models import Category, Ward
 from grievances.models import Complaint
 from grievances.services.routing_service import calculate_rule_based_routing
+from grievances.services.location_service import process_complaint_location
 from notifications.tasks import send_notification_task
 from notifications.sms_templates import (
     citizen_otp_template,
@@ -233,6 +235,34 @@ class PartnerOTPVerifyView(views.APIView):
         }, status=status.HTTP_200_OK)
 
 
+class PartnerTokenRefreshView(views.APIView):
+    permission_classes = [HasPartnerAPIKey]
+    throttle_classes = [PartnerAPIKeyRateThrottle]
+
+    @extend_schema(
+        tags=['Partner API'],
+        description="Refresh an access token using a valid refresh token with token rotation and blacklisting.",
+        request={'application/json': {'type': 'object', 'properties': {'refresh': {'type': 'string'}}, 'required': ['refresh']}},
+        responses={
+            200: OpenApiResponse(description="Refreshed access and rotated refresh tokens."),
+            400: OpenApiResponse(description="Invalid or expired refresh token.")
+        }
+    )
+    def post(self, request):
+        refresh_token = request.data.get('refresh')
+        if not refresh_token:
+            return partner_error_response('VALIDATION_ERROR', 'refresh token is required.')
+
+        serializer = TokenRefreshSerializer(data=request.data)
+        try:
+            serializer.is_valid(raise_exception=True)
+            return Response(serializer.validated_data, status=status.HTTP_200_OK)
+        except (TokenError, InvalidToken) as e:
+            return partner_error_response('INVALID_TOKEN', str(e), status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return partner_error_response('VALIDATION_ERROR', str(e), status.HTTP_400_BAD_REQUEST)
+
+
 class PartnerCategoriesView(views.APIView):
     permission_classes = [HasPartnerAPIKey]
     throttle_classes = [PartnerAPIKeyRateThrottle]
@@ -259,6 +289,29 @@ class PartnerCategoriesView(views.APIView):
         return Response({'categories': data}, status=status.HTTP_200_OK)
 
 
+class PartnerWardsView(views.APIView):
+    permission_classes = [HasPartnerAPIKey]
+    throttle_classes = [PartnerAPIKeyRateThrottle]
+
+    @extend_schema(
+        tags=['Partner API'],
+        description="List municipal wards (1–13) with English and Nepali names.",
+        responses={200: OpenApiResponse(description="List of wards.")}
+    )
+    def get(self, request):
+        wards = Ward.objects.all().order_by('number')
+        nepali_digits = str.maketrans('0123456789', '०१२३४५६७८९')
+        data = [
+            {
+                'ward_number': w.number,
+                'name_en': f"Ward {w.number}",
+                'name_ne': f"वडा नं. {str(w.number).translate(nepali_digits)}"
+            }
+            for w in wards
+        ]
+        return Response({'wards': data}, status=status.HTTP_200_OK)
+
+
 class PartnerComplaintCreateListView(views.APIView):
     permission_classes = [HasPartnerAPIKey]
     throttle_classes = [PartnerAPIKeyRateThrottle]
@@ -274,7 +327,9 @@ class PartnerComplaintCreateListView(views.APIView):
         if err_resp:
             return err_resp
 
-        qs = Complaint.objects.filter(citizen=citizen).select_related('category', 'department', 'ward').order_by('-created_at')
+        qs = Complaint.objects.filter(citizen=citizen).select_related(
+            'category', 'department', 'effective_ward', 'manual_ward', 'detected_ward'
+        ).order_by('-created_at')
 
         # Pagination
         try:
@@ -310,10 +365,11 @@ class PartnerComplaintCreateListView(views.APIView):
                     'name': c.department.name,
                 } if c.department else None,
                 'ward': c.ward.number if c.ward else None,
+                'ward_number': c.ward.number if c.ward else None,
                 'created_at': c.created_at.isoformat(),
                 'resolution_deadline': c.resolution_deadline.isoformat() if c.resolution_deadline else None,
                 'resolved_at': c.resolved_at.isoformat() if c.resolved_at else None,
-                'can_reopen': c.can_citizen_reopen() if hasattr(c, 'can_citizen_reopen') else False,
+                'can_reopen': c.can_reopen(),
                 'tracking_url': get_tracking_url(c.token),
             }
             for c in complaints_page
@@ -324,7 +380,7 @@ class PartnerComplaintCreateListView(views.APIView):
             'page': page,
             'page_size': page_size,
             'total_pages': (total_count + page_size - 1) // page_size if total_count > 0 else 1,
-            'results': data
+            'complaints': data
         }, status=status.HTTP_200_OK)
 
     @extend_schema(
@@ -342,6 +398,8 @@ class PartnerComplaintCreateListView(views.APIView):
         title = request.data.get('title', '').strip()
         lat = request.data.get('latitude') or request.data.get('lat')
         lng = request.data.get('longitude') or request.data.get('lng')
+        ward_number = request.data.get('ward_number')
+        manual_ward_id = request.data.get('manual_ward_id')
         language = request.data.get('language', 'ne').strip().lower()
         if language not in ['en', 'ne']:
             language = 'ne'
@@ -354,6 +412,21 @@ class PartnerComplaintCreateListView(views.APIView):
         category = Category.objects.filter(id=category_id, is_active=True).first()
         if not category:
             return partner_error_response('NOT_FOUND', f'Category #{category_id} not found.')
+
+        manual_ward = None
+        if ward_number is not None and str(ward_number).strip() != '':
+            try:
+                ward_num_int = int(ward_number)
+                manual_ward = Ward.objects.filter(number=ward_num_int).first()
+                if not manual_ward:
+                    return partner_error_response('VALIDATION_ERROR', f'Ward number {ward_number} is invalid. Must be between 1 and 13.')
+            except (ValueError, TypeError):
+                return partner_error_response('VALIDATION_ERROR', f'Invalid ward_number: {ward_number}. Must be an integer between 1 and 13.')
+        elif manual_ward_id is not None and str(manual_ward_id).strip() != '':
+            try:
+                manual_ward = Ward.objects.filter(id=int(manual_ward_id)).first()
+            except (ValueError, TypeError):
+                manual_ward = None
 
         if not title:
             title = description[:50]
@@ -376,6 +449,11 @@ class PartnerComplaintCreateListView(views.APIView):
             except (ValueError, TypeError):
                 location_point = None
 
+        detected_ward, effective_ward, loc_manual_review, loc_reason = process_complaint_location(
+            point=location_point,
+            manual_ward=manual_ward
+        )
+
         complaint = Complaint(
             citizen=citizen,
             category=category,
@@ -383,6 +461,9 @@ class PartnerComplaintCreateListView(views.APIView):
             description=description,
             language=language,
             location=location_point,
+            manual_ward=manual_ward,
+            detected_ward=detected_ward,
+            effective_ward=effective_ward,
             status=Complaint.Status.SUBMITTED,
             image=photo
         )
@@ -397,8 +478,9 @@ class PartnerComplaintCreateListView(views.APIView):
         complaint.resolution_deadline = routing_info['resolution_deadline']
         complaint.dept_notified_at = routing_info['dept_notified_at']
         complaint.reply_deadline = routing_info['reply_deadline']
-        complaint.requires_manual_review = routing_info['requires_manual_review']
-        complaint.manual_review_reason = routing_info['manual_review_reason']
+        complaint.requires_manual_review = routing_info['requires_manual_review'] or loc_manual_review
+        reasons = [r for r in [routing_info['manual_review_reason'], loc_reason] if r]
+        complaint.manual_review_reason = " | ".join(reasons)
         complaint.save()
 
         # Citizen SMS confirmation
@@ -450,33 +532,10 @@ class PartnerComplaintCreateListView(views.APIView):
             'status': complaint.status,
             'category': category.name,
             'department': dept.name if dept else None,
+            'ward': complaint.ward.number if complaint.ward else None,
+            'ward_number': complaint.ward.number if complaint.ward else None,
             'created_at': complaint.created_at.isoformat(),
         }, status=status.HTTP_201_CREATED)
-
-    @extend_schema(
-        tags=['Partner API'],
-        description="Retrieve all complaints submitted by the authenticated citizen.",
-        responses={200: OpenApiResponse(description="List of citizen complaints.")}
-    )
-    def get(self, request):
-        citizen, err_resp = get_citizen_from_token(request)
-        if err_resp:
-            return err_resp
-
-        complaints = Complaint.objects.filter(citizen=citizen).select_related('category', 'department').order_by('-created_at')
-        results = [
-            {
-                'token': c.token,
-                'title': c.title,
-                'category': c.category.name if c.category else None,
-                'status': c.status,
-                'department': c.department.name if c.department else None,
-                'created_at': c.created_at.isoformat(),
-                'resolved_at': c.resolved_at.isoformat() if c.resolved_at else None,
-            }
-            for c in complaints
-        ]
-        return Response({'complaints': results}, status=status.HTTP_200_OK)
 
 
 class PartnerComplaintDetailView(views.APIView):
@@ -493,7 +552,9 @@ class PartnerComplaintDetailView(views.APIView):
         if err_resp:
             return err_resp
 
-        complaint = Complaint.objects.filter(token=token, citizen=citizen).select_related('category', 'department').first()
+        complaint = Complaint.objects.filter(token=token, citizen=citizen).select_related(
+            'category', 'department', 'effective_ward', 'manual_ward', 'detected_ward'
+        ).first()
         if not complaint:
             return partner_error_response('NOT_FOUND', f'Complaint with token {token} not found for this citizen.', status.HTTP_404_NOT_FOUND)
 
@@ -510,7 +571,7 @@ class PartnerComplaintDetailView(views.APIView):
         can_reopen = False
         if complaint.status == Complaint.Status.RESOLVED and complaint.resolved_at:
             delta = timezone.now() - complaint.resolved_at
-            if delta <= timedelta(days=7):
+            if delta <= timedelta(days=settings.COMPLAINT_REOPEN_WINDOW_DAYS if hasattr(settings, 'COMPLAINT_REOPEN_WINDOW_DAYS') else 7):
                 can_reopen = True
 
         return Response({
@@ -520,6 +581,8 @@ class PartnerComplaintDetailView(views.APIView):
             'status': complaint.status,
             'category': complaint.category.name if complaint.category else None,
             'department': complaint.department.name if complaint.department else None,
+            'ward': complaint.ward.number if complaint.ward else None,
+            'ward_number': complaint.ward.number if complaint.ward else None,
             'resolution_notes': complaint.resolution_notes,
             'can_reopen': can_reopen,
             'created_at': complaint.created_at.isoformat(),
