@@ -319,14 +319,6 @@ STAFF_PORTAL_BASE_URL = STAFF_PORTAL_URL
 SUPER_ADMIN_PHONE = os.environ.get('SUPER_ADMIN_PHONE', '9705689558')
 SMS_ALLOWLIST = [p.strip() for p in os.environ.get('SMS_ALLOWLIST', '').split(',') if p.strip()]
 
-# Force mock mode and synchronous Celery during test runs regardless of .env
-import sys
-if 'test' in sys.argv:
-    SPARROW_SMS_USE_MOCK = True
-    WHATSAPP_USE_MOCK = True
-    CELERY_TASK_ALWAYS_EAGER = True
-    CELERY_TASK_STORE_EAGER_RESULT = True
-
 # Operator and Service Identification (Seethos Inc. operates the service for Budhanilkantha Municipality)
 WHATSAPP_OPERATOR_NAME = os.environ.get('WHATSAPP_OPERATOR_NAME', 'CGMS by Seethos Inc.')
 SERVICE_DESCRIPTION_EN = os.environ.get('SERVICE_DESCRIPTION_EN', 'Budhanilkantha Municipality grievance system')
@@ -343,12 +335,22 @@ WHATSAPP_USE_MOCK = os.environ.get('WHATSAPP_USE_MOCK', 'true').lower() in ('1',
 WHATSAPP_DEFAULT_TEMPLATE = os.environ.get('WHATSAPP_DEFAULT_TEMPLATE', 'hello_world')
 
 # Sparrow SMS API Configuration (Nepal Carrier SMS Gateway & WhatsApp Fallback)
+# Controlled solely by SPARROW_SMS_USE_MOCK in .env (true for simulated mock, false for live carrier SMS)
 SPARROW_SMS_TOKEN = os.environ.get('SPARROW_SMS_TOKEN', '')
 SPARROW_SMS_FROM = os.environ.get('SPARROW_SMS_FROM', 'TheAlert')
 SPARROW_SMS_API_URL = os.environ.get('SPARROW_SMS_API_URL', 'https://api.sparrowsms.com/v2/sms/')
 SPARROW_SMS_CREDIT_URL = os.environ.get('SPARROW_SMS_CREDIT_URL', 'https://api.sparrowsms.com/v2/credit/')
 SPARROW_SMS_USE_MOCK = os.environ.get('SPARROW_SMS_USE_MOCK', 'true').lower() in ('1', 'true', 'yes')
 MOCK_SPARROW_SMS_SUCCESS = os.environ.get('MOCK_SPARROW_SMS_SUCCESS', 'true').lower() in ('1', 'true', 'yes')
+
+# Force mock mode and synchronous Celery during test runs
+import sys
+if 'test' in sys.argv:
+    if 'SPARROW_SMS_USE_MOCK' not in os.environ:
+        SPARROW_SMS_USE_MOCK = True
+    WHATSAPP_USE_MOCK = True
+    CELERY_TASK_ALWAYS_EAGER = True
+    CELERY_TASK_STORE_EAGER_RESULT = True
 
 
 

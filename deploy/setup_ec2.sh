@@ -212,7 +212,8 @@ STAFF_PORTAL_BASE_URL=https://${HOST_ARG}/staff/
 SUPER_ADMIN_PHONE=9851000000
 SMS_ALLOWLIST=
 
-# Sparrow SMS (Nepal)
+# Sparrow SMS (Nepal) - Controlled solely by this environment variable:
+# Set to 'true' for simulated mock SMS, or 'false' for live carrier SMS
 SPARROW_SMS_USE_MOCK=false
 SPARROW_SMS_TOKEN=replace_with_sparrow_sms_token
 SPARROW_SMS_FROM=TheAlert

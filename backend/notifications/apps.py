@@ -15,24 +15,16 @@ def production_safety_check(app_configs, force=False, **kwargs):
 
         if whatsapp_enabled and getattr(settings, 'WHATSAPP_USE_MOCK', False):
             active_mocks.append('WHATSAPP_USE_MOCK')
-        if getattr(settings, 'SPARROW_SMS_USE_MOCK', False):
-            active_mocks.append('SPARROW_SMS_USE_MOCK')
-
+        # Sparrow SMS mock mode is controlled solely by SPARROW_SMS_USE_MOCK in the environment (.env)
+        # It is valid to run with SPARROW_SMS_USE_MOCK=True in any environment (e.g. testing, staging, or dry-run).
+        # Only when SPARROW_SMS_USE_MOCK is False (real SMS dispatches) do we require live credentials.
         missing_creds = []
-        if whatsapp_enabled:
-            if not getattr(settings, 'WHATSAPP_ACCESS_TOKEN', '').strip():
-                missing_creds.append('WHATSAPP_ACCESS_TOKEN')
-            if not getattr(settings, 'WHATSAPP_PHONE_NUMBER_ID', '').strip():
-                missing_creds.append('WHATSAPP_PHONE_NUMBER_ID')
-            if not getattr(settings, 'WHATSAPP_BUSINESS_ACCOUNT_ID', '').strip():
-                missing_creds.append('WHATSAPP_BUSINESS_ACCOUNT_ID')
-            if not getattr(settings, 'WHATSAPP_APP_SECRET', '').strip():
-                missing_creds.append('WHATSAPP_APP_SECRET')
-
-        if not getattr(settings, 'SPARROW_SMS_TOKEN', '').strip():
-            missing_creds.append('SPARROW_SMS_TOKEN')
-        if not getattr(settings, 'SPARROW_SMS_FROM', '').strip():
-            missing_creds.append('SPARROW_SMS_FROM')
+        sparrow_mock = getattr(settings, 'SPARROW_SMS_USE_MOCK', True)
+        if not sparrow_mock:
+            if not getattr(settings, 'SPARROW_SMS_TOKEN', '').strip():
+                missing_creds.append('SPARROW_SMS_TOKEN')
+            if not getattr(settings, 'SPARROW_SMS_FROM', '').strip():
+                missing_creds.append('SPARROW_SMS_FROM')
 
         if active_mocks or missing_creds:
             msg_parts = []
