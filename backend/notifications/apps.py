@@ -69,17 +69,18 @@ def production_safety_check(app_configs, force=False, **kwargs):
 
         # Check S3 media storage when ENVIRONMENT=production
         env_name = getattr(settings, 'ENVIRONMENT', '').lower()
-        if env_name == 'production':
+        allow_local = getattr(settings, 'ALLOW_LOCAL_STORAGE', False)
+        if env_name == 'production' and not allow_local:
             s3_errors = []
             if not getattr(settings, 'USE_S3', False):
-                s3_errors.append("USE_S3 must be True when ENVIRONMENT=production")
+                s3_errors.append("USE_S3 must be True when ENVIRONMENT=production (or set ALLOW_LOCAL_STORAGE=True to use local disk on EC2)")
             if not getattr(settings, 'MEDIA_BUCKET', '').strip():
                 s3_errors.append("MEDIA_BUCKET must be set and non-empty when ENVIRONMENT=production")
             if s3_errors:
                 errors.append(
                     Error(
                         f"Production safety check failed (ENVIRONMENT=production). S3 storage required: {'; '.join(s3_errors)}",
-                        hint="Set USE_S3=True and specify a valid MEDIA_BUCKET in production .env.",
+                        hint="Set USE_S3=True and specify a valid MEDIA_BUCKET in production .env, or set ALLOW_LOCAL_STORAGE=True to use local disk storage on EC2.",
                         id="notifications.E003"
                     )
                 )

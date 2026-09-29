@@ -4,14 +4,17 @@ After=network.target postgresql.service redis-server.service cgms-celery-worker.
 
 [Service]
 Type=simple
-User=www-data
-Group=www-data
+User=cgms
+Group=cgms
 WorkingDirectory=/var/www/cgms/backend
-EnvironmentFile=/var/www/cgms/backend/.env
+EnvironmentFile=-/var/www/cgms/backend/.env
+EnvironmentFile=-/var/www/cgms/.env
+RuntimeDirectory=celery
+LogsDirectory=cgms
 ExecStart=/var/www/cgms/.venv/bin/celery \
     -A cgms_project beat \
     -l INFO \
-    --schedule=/var/lib/cgms/celerybeat-schedule.db \
+    --schedule=/var/run/celery/celerybeat-schedule.db \
     --logfile=/var/log/cgms/celery_beat.log \
     --pidfile=/var/run/celery/beat.pid
 Restart=always

@@ -96,7 +96,8 @@ WSGI_APPLICATION = 'cgms_project.wsgi.application'
 # Database configuration using PostGIS
 USE_PGBOUNCER = os.environ.get('USE_PGBOUNCER', 'false').lower() in ('1', 'true', 'yes')
 DB_PORT_VAL = os.environ.get('DB_PORT', '5432')
-DB_SSLMODE = os.environ.get('DB_SSLMODE', 'require' if os.environ.get('ENVIRONMENT') == 'production' else '')
+_default_ssl = 'require' if (os.environ.get('ENVIRONMENT') == 'production' and os.environ.get('DB_HOST', 'localhost') not in ('localhost', '127.0.0.1')) else ''
+DB_SSLMODE = os.environ.get('DB_SSLMODE', _default_ssl)
 
 DATABASES = {
     'default': {
@@ -151,6 +152,7 @@ MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 USE_S3 = os.environ.get('USE_S3', 'false').lower() in ('1', 'true', 'yes')
+ALLOW_LOCAL_STORAGE = os.environ.get('ALLOW_LOCAL_STORAGE', 'false').lower() in ('1', 'true', 'yes')
 MEDIA_BUCKET = os.environ.get('MEDIA_BUCKET', '')
 AWS_S3_REGION_NAME = os.environ.get('AWS_REGION', 'ap-south-1')
 

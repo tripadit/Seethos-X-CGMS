@@ -1989,6 +1989,26 @@ class NotificationSafetyTests(TestCase):
             errors_s3_ok = production_safety_check(None, force=True)
             self.assertEqual(len(errors_s3_ok), 0)
 
+        # ENVIRONMENT=production with ALLOW_LOCAL_STORAGE=True passes without S3
+        with override_settings(
+            DEBUG=False,
+            ENVIRONMENT='production',
+            WHATSAPP_USE_MOCK=False,
+            SPARROW_SMS_USE_MOCK=False,
+            WHATSAPP_ACCESS_TOKEN='tok',
+            WHATSAPP_PHONE_NUMBER_ID='num',
+            WHATSAPP_BUSINESS_ACCOUNT_ID='waba',
+            WHATSAPP_APP_SECRET='sec',
+            SPARROW_SMS_TOKEN='sp',
+            SPARROW_SMS_FROM='CGMS',
+            PUBLIC_TRACKING_BASE_URL='https://13.235.12.34',
+            STAFF_PORTAL_URL='https://13.235.12.34/staff',
+            USE_S3=False,
+            ALLOW_LOCAL_STORAGE=True
+        ):
+            errors_local_ok = production_safety_check(None, force=True)
+            self.assertEqual(len(errors_local_ok), 0)
+
     # -------------------------------------------------------------
     # 4. Test Phone Number Rejection Guard & Allowed Real Numbers
     # -------------------------------------------------------------

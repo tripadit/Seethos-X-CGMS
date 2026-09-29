@@ -61,13 +61,17 @@ else
     echo "[*] Service user 'cgms' already exists."
 fi
 
+# Add www-data (Nginx) to cgms group so it can serve static/dist assets
+usermod -aG cgms www-data || true
+
 # Ensure correct file permissions for deployment paths
 mkdir -p /var/www/cgms
 mkdir -p /var/log/cgms
-chown -R cgms:cgms /var/www/cgms
-chown -R cgms:cgms /var/log/cgms
-chmod 750 /var/www/cgms
-chmod 750 /var/log/cgms
+mkdir -p /var/run/celery
+mkdir -p /var/backups/cgms
+chown -R cgms:cgms /var/www/cgms /var/log/cgms /var/run/celery /var/backups/cgms
+chmod 755 /var/www/cgms
+chmod 750 /var/log/cgms /var/run/celery /var/backups/cgms
 
 # 4. Kernel / Sysctl Hardening
 echo "[*] Step 4: Applying hardened kernel sysctl parameters..."

@@ -4,10 +4,11 @@ After=network.target postgresql.service redis-server.service
 
 [Service]
 Type=notify
-User=www-data
-Group=www-data
+User=cgms
+Group=cgms
 WorkingDirectory=/var/www/cgms/backend
-EnvironmentFile=/var/www/cgms/backend/.env
+EnvironmentFile=-/var/www/cgms/backend/.env
+EnvironmentFile=-/var/www/cgms/.env
 ExecStart=/var/www/cgms/.venv/bin/gunicorn \
     -c /var/www/cgms/deploy/gunicorn.conf.py \
     cgms_project.wsgi:application
@@ -17,6 +18,8 @@ TimeoutStopSec=30
 PrivateTmp=true
 Restart=always
 RestartSec=5
+RuntimeDirectory=gunicorn
+LogsDirectory=cgms
 
 [Install]
 WantedBy=multi-user.target
