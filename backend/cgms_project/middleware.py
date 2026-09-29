@@ -21,13 +21,13 @@ class SecurityHeadersMiddleware:
             "script-src 'self' 'unsafe-inline'; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             "font-src 'self' https://fonts.gstatic.com; "
-            "img-src 'self' data: blob: https://*.tile.openstreetmap.org; "
-            "connect-src 'self' https://*.tile.openstreetmap.org; "
-            "frame-ancestors 'none';"
+            "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://*.amazonaws.com https://*.s3.amazonaws.com https://*.s3.ap-south-1.amazonaws.com; "
+            "connect-src 'self' https://*.tile.openstreetmap.org https://*.amazonaws.com; "
+            "frame-ancestors 'self';"
         )
 
-        # Permissions-Policy
-        response['Permissions-Policy'] = "camera=(), microphone=(), geolocation=(self)"
+        # Permissions-Policy (Allow camera and geolocation in WebView and browser)
+        response['Permissions-Policy'] = "camera=(self), microphone=(), geolocation=(self)"
 
         # X-Frame-Options
         response['X-Frame-Options'] = 'DENY'

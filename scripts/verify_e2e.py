@@ -458,10 +458,9 @@ def verify_all():
         if created_complaint_ids:
             for comp in Complaint.objects.filter(id__in=created_complaint_ids):
                 for fld in [comp.image, comp.voice_note, comp.resolution_proof]:
-                    if fld and hasattr(fld, 'path'):
+                    if fld:
                         try:
-                            if os.path.isfile(fld.path):
-                                os.remove(fld.path)
+                            fld.delete(save=False)
                         except Exception:
                             pass
             ComplaintLink.objects.filter(

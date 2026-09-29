@@ -31,13 +31,12 @@ def cleanup_loadtest():
     media_count = 0
     for comp in complaints:
         for fld in [comp.image, comp.voice_note, comp.resolution_proof]:
-            if fld and hasattr(fld, 'path'):
+            if fld:
                 try:
-                    if os.path.isfile(fld.path):
-                        os.remove(fld.path)
-                        media_count += 1
+                    fld.delete(save=False)
+                    media_count += 1
                 except Exception as e:
-                    print(f"Warning: could not delete {fld.path}: {e}")
+                    print(f"Warning: could not delete {fld.name}: {e}")
 
     print(f"[OK] Removed {media_count} media files associated with load test complaints.")
 

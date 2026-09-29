@@ -47,12 +47,16 @@ echo "Database dump complete: ${DB_BACKUP_FILE} ($(du -h "$DB_BACKUP_FILE" | cut
 
 # 2. Uploaded Media Backup (Photos, voice notes, resolution proofs)
 MEDIA_BACKUP_FILE="${BACKUP_DIR}/media/cgms_media_${TIMESTAMP}.tar.gz"
-echo "[2/4] Archiving media files from '${MEDIA_SRC}'..."
-if [ -d "$MEDIA_SRC" ]; then
+if [ "${USE_S3:-false}" = "true" ]; then
+    echo "[2/4] USE_S3=true. Uploaded media is durably stored and versioned in private S3 bucket '${MEDIA_BUCKET:-}'. Skipping local filesystem tar."
+    MEDIA_BACKUP_FILE=""
+elif [ -d "$MEDIA_SRC" ]; then
+    echo "[2/4] Archiving media files from '${MEDIA_SRC}'..."
     tar -czf "$MEDIA_BACKUP_FILE" -C "$(dirname "$MEDIA_SRC")" "$(basename "$MEDIA_SRC")"
     echo "Media backup complete: ${MEDIA_BACKUP_FILE} ($(du -h "$MEDIA_BACKUP_FILE" | cut -f1))"
 else
-    echo "Media directory '${MEDIA_SRC}' not found; skipping media archive."
+    echo "[2/4] Media directory '${MEDIA_SRC}' not found; skipping media archive."
+    MEDIA_BACKUP_FILE=""
 fi
 
 # 3. Generate SHA256 checksums

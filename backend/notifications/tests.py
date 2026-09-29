@@ -1915,6 +1915,80 @@ class NotificationSafetyTests(TestCase):
             errors_valid = production_safety_check(None, force=True)
             self.assertEqual(len(errors_valid), 0)
 
+        # Elastic IP URLs pass (override NO DOMAIN NAMES requirement)
+        with override_settings(
+            DEBUG=False,
+            WHATSAPP_USE_MOCK=False,
+            SPARROW_SMS_USE_MOCK=False,
+            WHATSAPP_ACCESS_TOKEN='tok',
+            WHATSAPP_PHONE_NUMBER_ID='num',
+            WHATSAPP_BUSINESS_ACCOUNT_ID='waba',
+            WHATSAPP_APP_SECRET='sec',
+            SPARROW_SMS_TOKEN='sp',
+            SPARROW_SMS_FROM='CGMS',
+            PUBLIC_TRACKING_BASE_URL='https://13.235.12.34',
+            STAFF_PORTAL_URL='https://13.235.12.34/staff'
+        ):
+            errors_eip = production_safety_check(None, force=True)
+            self.assertEqual(len(errors_eip), 0)
+
+        # 127.0.0.1 is rejected
+        with override_settings(
+            DEBUG=False,
+            WHATSAPP_USE_MOCK=False,
+            SPARROW_SMS_USE_MOCK=False,
+            WHATSAPP_ACCESS_TOKEN='tok',
+            WHATSAPP_PHONE_NUMBER_ID='num',
+            WHATSAPP_BUSINESS_ACCOUNT_ID='waba',
+            WHATSAPP_APP_SECRET='sec',
+            SPARROW_SMS_TOKEN='sp',
+            SPARROW_SMS_FROM='CGMS',
+            PUBLIC_TRACKING_BASE_URL='http://127.0.0.1:5173',
+            STAFF_PORTAL_URL='http://127.0.0.1:5174'
+        ):
+            errors_loopback = production_safety_check(None, force=True)
+            self.assertTrue(any('PUBLIC_TRACKING_BASE_URL' in e.msg for e in errors_loopback))
+
+        # ENVIRONMENT=production requires USE_S3 and MEDIA_BUCKET
+        with override_settings(
+            DEBUG=False,
+            ENVIRONMENT='production',
+            WHATSAPP_USE_MOCK=False,
+            SPARROW_SMS_USE_MOCK=False,
+            WHATSAPP_ACCESS_TOKEN='tok',
+            WHATSAPP_PHONE_NUMBER_ID='num',
+            WHATSAPP_BUSINESS_ACCOUNT_ID='waba',
+            WHATSAPP_APP_SECRET='sec',
+            SPARROW_SMS_TOKEN='sp',
+            SPARROW_SMS_FROM='CGMS',
+            PUBLIC_TRACKING_BASE_URL='https://13.235.12.34',
+            STAFF_PORTAL_URL='https://13.235.12.34/staff',
+            USE_S3=False,
+            MEDIA_BUCKET=''
+        ):
+            errors_s3 = production_safety_check(None, force=True)
+            self.assertTrue(any('S3 storage required' in e.msg for e in errors_s3))
+
+        # ENVIRONMENT=production with USE_S3 and MEDIA_BUCKET passes
+        with override_settings(
+            DEBUG=False,
+            ENVIRONMENT='production',
+            WHATSAPP_USE_MOCK=False,
+            SPARROW_SMS_USE_MOCK=False,
+            WHATSAPP_ACCESS_TOKEN='tok',
+            WHATSAPP_PHONE_NUMBER_ID='num',
+            WHATSAPP_BUSINESS_ACCOUNT_ID='waba',
+            WHATSAPP_APP_SECRET='sec',
+            SPARROW_SMS_TOKEN='sp',
+            SPARROW_SMS_FROM='CGMS',
+            PUBLIC_TRACKING_BASE_URL='https://13.235.12.34',
+            STAFF_PORTAL_URL='https://13.235.12.34/staff',
+            USE_S3=True,
+            MEDIA_BUCKET='cgms-prod-media-test'
+        ):
+            errors_s3_ok = production_safety_check(None, force=True)
+            self.assertEqual(len(errors_s3_ok), 0)
+
     # -------------------------------------------------------------
     # 4. Test Phone Number Rejection Guard & Allowed Real Numbers
     # -------------------------------------------------------------

@@ -23,9 +23,110 @@ Target Audience: System Administrators, DevOps Engineers, Database Administrator
 
 ---
 
-## 2. Production Deployment Step-by-Step
+> [!CAUTION]
+> ### CRITICAL ARCHITECTURAL RULE: Elastic IPs Must NEVER Change
+> Both Staging and Production are served directly on dedicated AWS Elastic IP addresses over HTTPS.
+> **Releasing, changing, or disassociating an Elastic IP will immediately break:**
+> 1. **Every SMS tracking link (`https://<EIP>/t/<token>`)** sent to citizens across Budhanilkantha Municipality.
+> 2. **The Budhanilkantha Municipality Mobile App** backend integration.
+> 3. **The Let's Encrypt IP-address TLS certificates** issued for that specific IPv4 address.
+> 
+> Terraform enforces `lifecycle { prevent_destroy = true }` on all Elastic IPs and their associations. Never delete or disassociate these EIPs under any operational circumstance.
 
-### 2.1 System User & Directory Layout
+---
+
+## 2. Zero-Downtime Deployment & Automated Rollback
+
+CGMS uses atomic symlink releases (`/srv/cgms/current -> /srv/cgms/releases/<git-tag>`) with zero-downtime Gunicorn graceful reload (`SIGHUP`).
+
+### 2.1 Standard Automated Deployment
+To deploy a new release from git:
+```bash
+sudo /srv/cgms/current/deploy/deploy.sh <git-tag> [staging|production]
+```
+
+**Deployment Pipeline Stages Executed Automatically:**
+1. **Source Checkout**: Clones/archives `<git-tag>` into an isolated release folder `/srv/cgms/releases/<git-tag>`.
+2. **Virtual Environment**: Provisions an isolated Python virtualenv (`/srv/cgms/releases/<tag>/.venv`) and installs pinned requirements.
+3. **Frontend Builds**: Compiles both Citizen Portal and Staff Dashboard Vite applications.
+4. **SSM Parameter Store Ingestion**: Runs `deploy/render_env.sh` to pull latest environment parameters from AWS SSM (`/cgms/<env>/`) into `/srv/cgms/.env` (chmod 600, owner cgms).
+5. **Database Migration & Static Collection**: Runs `manage.py migrate` and `manage.py collectstatic --clear`.
+6. **Atomic Symlink Cutover**: Switches `/srv/cgms/current` to the new release folder.
+7. **Service Reload**: Gracefully reloads Gunicorn workers via `systemctl reload cgms-gunicorn` (no dropped connections) and restarts Celery workers.
+8. **Automated Health Probe**: Evaluates `http://127.0.0.1:8000/health/` (database, PostGIS, redis).
+9. **Automatic Rollback**: If the health check fails within 60 seconds, the script automatically rolls back `/srv/cgms/current` to the previous release, reloads services, and alerts on failure.
+10. **Release Pruning**: Automatically retains the latest 5 releases and prunes older builds.
+
+### 2.2 Manual Rollback Procedure
+If a regression is identified after a successful deployment, roll back immediately:
+```bash
+# 1. Identify previous release directory
+ls -lt /srv/cgms/releases/
+
+# 2. Point current symlink to desired previous release
+sudo ln -sfn /srv/cgms/releases/<PREVIOUS_TAG> /srv/cgms/current
+
+# 3. Gracefully reload Gunicorn and restart Celery
+sudo systemctl reload cgms-gunicorn
+sudo systemctl restart cgms-celery-worker cgms-celery-beat
+
+# 4. Verify system health
+curl -s http://127.0.0.1:8000/health/ | jq .
+```
+
+---
+
+## 3. HTTPS & Let's Encrypt IP-Address Certificate Administration
+
+Budhanilkantha CGMS utilizes Let's Encrypt IP-address TLS certificates.
+
+### 3.1 Certbot 5.4+ Installation
+IP address certificates require Certbot 5.4 or higher with the `--ip-address` flag and `shortlived` profile:
+```bash
+sudo snap install core && sudo snap refresh core
+sudo snap install --classic certbot
+sudo ln -s /snap/bin/certbot /usr/bin/certbot
+certbot --version  # Verify version >= 5.4.0
+```
+
+### 3.2 Certificate Issuance Command
+Certificates are obtained via ACME HTTP-01 challenge served from `/var/www/letsencrypt`:
+```bash
+# Staging test run
+sudo certbot certonly --preferred-profile shortlived \
+    --webroot --webroot-path /var/www/letsencrypt \
+    --ip-address <EIP> \
+    --staging --non-interactive --agree-tos -m admin@budhanilkanthamun.gov.np
+
+# Production issuance
+sudo certbot certonly --preferred-profile shortlived \
+    --webroot --webroot-path /var/www/letsencrypt \
+    --ip-address <EIP> \
+    --non-interactive --agree-tos -m admin@budhanilkanthamun.gov.np
+```
+
+### 3.3 Automated Renewal (Twice Daily Timer)
+IP-address certificates have a lifetime of ~6 days and must be renewed automatically:
+1. Systemd timer runs `certbot renew` twice daily.
+2. Deploy hook automatically reloads Nginx upon certificate renewal:
+```bash
+# /etc/letsencrypt/renewal-hooks/deploy/reload-nginx.sh
+#!/bin/bash
+systemctl reload nginx
+```
+Verify dry-run renewal:
+```bash
+sudo certbot renew --dry-run
+```
+
+### 3.4 Expiration Monitoring Alarm
+A CloudWatch alarm monitors the certificate expiration date and triggers an SNS alert to `ALERT_EMAIL` if certificate validity falls below 3 days.
+
+---
+
+## 4. Production Directory Layout & System Services
+
+### 4.1 System User & Directory Layout
 ```bash
 # Create dedicated system user without shell login
 sudo useradd -r -s /bin/false -d /var/www/cgms cgms

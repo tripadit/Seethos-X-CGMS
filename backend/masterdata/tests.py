@@ -551,3 +551,69 @@ class PartnerAPIRateLimitAndLoggingTests(TestCase):
         )
         self.assertEqual(resp.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 
+    def test_partner_otp_debug_otp_three_conditions_strict(self):
+        """
+        debug_otp must ONLY be returned when ALL 3 conditions are satisfied:
+        1. ENVIRONMENT == 'staging'
+        2. Partner key is SANDBOX
+        3. SPARROW_SMS_USE_MOCK is True
+        Must NEVER be returned in production, never for live keys, never when real SMS is active.
+        """
+        live_key_obj, live_raw_key = PartnerAPIKey.create_key(
+            name="Live App",
+            key_type=PartnerAPIKey.KeyType.PRODUCTION,
+            ip_allowlist="198.51.100.42"
+        )
+
+        phone_num = "+9779800000088"
+        partner_ip = "198.51.100.42"
+
+        # Case 1: staging + sandbox key + mock SMS = True -> debug_otp returned
+        with override_settings(ENVIRONMENT='staging', SPARROW_SMS_USE_MOCK=True):
+            resp = self.client.post(
+                "/api/partner/v1/otp/request/",
+                {"phone": phone_num},
+                format="json",
+                HTTP_X_API_KEY=self.raw_key,  # sandbox key
+                REMOTE_ADDR=partner_ip
+            )
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+            self.assertIn("debug_otp", resp.data)
+
+        # Case 2: Sandbox key in production -> strictly rejected with 403 ENVIRONMENT_MISMATCH (cannot get debug_otp)
+        with override_settings(ENVIRONMENT='production', SPARROW_SMS_USE_MOCK=False):
+            resp = self.client.post(
+                "/api/partner/v1/otp/request/",
+                {"phone": phone_num},
+                format="json",
+                HTTP_X_API_KEY=self.raw_key,
+                REMOTE_ADDR=partner_ip
+            )
+            self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+            self.assertEqual(resp.data.get("error", {}).get("code"), "ENVIRONMENT_MISMATCH")
+
+        # Case 3: Live key in production -> 200 OK but NEVER returns debug_otp
+        with override_settings(ENVIRONMENT='production', SPARROW_SMS_USE_MOCK=False, SPARROW_SMS_TOKEN='dummy', SMS_ALLOWLIST=[phone_num]):
+            resp = self.client.post(
+                "/api/partner/v1/otp/request/",
+                {"phone": phone_num},
+                format="json",
+                HTTP_X_API_KEY=live_raw_key,  # live key
+                REMOTE_ADDR=partner_ip
+            )
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+            self.assertNotIn("debug_otp", resp.data)
+
+        # Case 4: Staging env + sandbox key + mock SMS = False -> 200 OK but NO debug_otp (real SMS active)
+        with override_settings(ENVIRONMENT='staging', SPARROW_SMS_USE_MOCK=False, SPARROW_SMS_TOKEN='dummy', SMS_ALLOWLIST=[phone_num]):
+            resp = self.client.post(
+                "/api/partner/v1/otp/request/",
+                {"phone": phone_num},
+                format="json",
+                HTTP_X_API_KEY=self.raw_key,
+                REMOTE_ADDR=partner_ip
+            )
+            self.assertEqual(resp.status_code, status.HTTP_200_OK)
+            self.assertNotIn("debug_otp", resp.data)
+
+

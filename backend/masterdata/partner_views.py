@@ -14,7 +14,7 @@ from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 from authentication.models import User, Citizen, OTPRequest
 from authentication.serializers import OTPRequestSerializer
 from authentication.views import is_ratelimited, get_phone_ratelimit_key
-from masterdata.models import Category, Ward
+from masterdata.models import Category, Ward, PartnerAPIKey
 from grievances.models import Complaint
 from grievances.services.routing_service import calculate_rule_based_routing
 from grievances.services.location_service import process_complaint_location
@@ -111,8 +111,18 @@ class PartnerOTPRequestView(views.APIView):
         )
 
         resp_data = {'message': 'Verification code sent to citizen via SMS.', 'phone': phone}
-        is_staging = getattr(settings, 'SPARROW_SMS_USE_MOCK', True) or getattr(settings, 'DEBUG', False)
-        if is_staging:
+
+        # Staging sandbox helper: debug_otp is ONLY returned when ALL THREE conditions are met:
+        # 1. ENVIRONMENT == 'staging'
+        # 2. Key type is SANDBOX
+        # 3. SPARROW_SMS_USE_MOCK is True
+        # Never returned in production, never returned for live keys, never returned when real SMS is active.
+        is_staging_env = getattr(settings, 'ENVIRONMENT', '').lower() == 'staging'
+        partner_key = getattr(request, 'partner_key', None)
+        is_sandbox_key = partner_key is not None and partner_key.key_type == PartnerAPIKey.KeyType.SANDBOX
+        is_mock_sms = getattr(settings, 'SPARROW_SMS_USE_MOCK', False) is True
+
+        if is_staging_env and is_sandbox_key and is_mock_sms:
             resp_data['debug_otp'] = raw_code
 
         return Response(resp_data, status=status.HTTP_200_OK)
@@ -129,9 +139,9 @@ class PartnerOTPVerifyView(views.APIView):
         responses={200: OpenApiResponse(description="Citizen tokens and profile returned.")}
     )
     def post(self, request):
-        raw_phone = request.data.get('phone', '').strip()
-        code = request.data.get('code', '').strip()
-        full_name = request.data.get('full_name', '').strip()
+        raw_phone = str(request.data.get('phone') or '').strip()
+        code = str(request.data.get('code') or '').strip()
+        full_name = str(request.data.get('full_name') or '').strip()
 
         if not raw_phone or not code:
             return partner_error_response('VALIDATION_ERROR', 'Both phone and code are required.')
@@ -574,6 +584,13 @@ class PartnerComplaintDetailView(views.APIView):
             if delta <= timedelta(days=settings.COMPLAINT_REOPEN_WINDOW_DAYS if hasattr(settings, 'COMPLAINT_REOPEN_WINDOW_DAYS') else 7):
                 can_reopen = True
 
+        photo_url = None
+        if complaint.image:
+            try:
+                photo_url = complaint.image.url
+            except Exception:
+                photo_url = None
+
         return Response({
             'token': complaint.token,
             'title': complaint.title,
@@ -583,6 +600,7 @@ class PartnerComplaintDetailView(views.APIView):
             'department': complaint.department.name if complaint.department else None,
             'ward': complaint.ward.number if complaint.ward else None,
             'ward_number': complaint.ward.number if complaint.ward else None,
+            'photo_url': photo_url,
             'resolution_notes': complaint.resolution_notes,
             'can_reopen': can_reopen,
             'created_at': complaint.created_at.isoformat(),

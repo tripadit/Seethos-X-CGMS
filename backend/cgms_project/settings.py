@@ -19,6 +19,7 @@ if not SECRET_KEY:
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get('DEBUG', 'False').lower() in ('1', 'true', 'yes')
+ENVIRONMENT = os.environ.get('ENVIRONMENT', 'staging').lower()
 
 ALLOWED_HOSTS = [h.strip() for h in os.environ.get('ALLOWED_HOSTS', '*').split(',') if h.strip()]
 
@@ -61,6 +62,7 @@ AUTH_USER_MODEL = 'authentication.User'
 
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
+    'cgms_project.logging.RequestIDMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -94,6 +96,7 @@ WSGI_APPLICATION = 'cgms_project.wsgi.application'
 # Database configuration using PostGIS
 USE_PGBOUNCER = os.environ.get('USE_PGBOUNCER', 'false').lower() in ('1', 'true', 'yes')
 DB_PORT_VAL = os.environ.get('DB_PORT', '5432')
+DB_SSLMODE = os.environ.get('DB_SSLMODE', 'require' if os.environ.get('ENVIRONMENT') == 'production' else '')
 
 DATABASES = {
     'default': {
@@ -108,6 +111,10 @@ DATABASES = {
         'DISABLE_SERVER_SIDE_CURSORS': USE_PGBOUNCER or (DB_PORT_VAL == '6432'),
     }
 }
+
+if DB_SSLMODE:
+    DATABASES['default']['OPTIONS'] = DATABASES['default'].get('OPTIONS', {})
+    DATABASES['default']['OPTIONS']['sslmode'] = DB_SSLMODE
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
@@ -132,12 +139,48 @@ TIME_ZONE = 'Asia/Kathmandu'
 USE_I18N = True
 USE_TZ = True
 
+# Upload Limits (aligned with nginx client_max_body_size)
+DATA_UPLOAD_MAX_MEMORY_SIZE = int(os.environ.get('DATA_UPLOAD_MAX_MEMORY_SIZE', 10 * 1024 * 1024))
+FILE_UPLOAD_MAX_MEMORY_SIZE = int(os.environ.get('FILE_UPLOAD_MAX_MEMORY_SIZE', 10 * 1024 * 1024))
+
 # Static & Media files
 STATIC_URL = '/static/'
-STATIC_ROOT = BASE_DIR / 'staticfiles'
+STATIC_ROOT = Path(os.environ.get('STATIC_ROOT', str(BASE_DIR / 'staticfiles')))
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
+
+USE_S3 = os.environ.get('USE_S3', 'false').lower() in ('1', 'true', 'yes')
+MEDIA_BUCKET = os.environ.get('MEDIA_BUCKET', '')
+AWS_S3_REGION_NAME = os.environ.get('AWS_REGION', 'ap-south-1')
+
+if USE_S3:
+    STORAGES = {
+        'default': {
+            'BACKEND': 'storages.backends.s3boto3.S3Boto3Storage',
+            'OPTIONS': {
+                'bucket_name': MEDIA_BUCKET,
+                'default_acl': 'private',
+                'querystring_auth': True,
+                'querystring_expire': 300,  # 5-minute presigned URL
+                'file_overwrite': False,
+                'signature_version': 's3v4',
+                'region_name': AWS_S3_REGION_NAME,
+            },
+        },
+        'staticfiles': {
+            'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+        },
+    }
+else:
+    STORAGES = {
+        'default': {
+            'BACKEND': 'django.core.files.storage.FileSystemStorage',
+        },
+        'staticfiles': {
+            'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage',
+        },
+    }
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
@@ -226,9 +269,21 @@ SPECTACULAR_SETTINGS = {
     ],
 }
 
-# Celery Configuration
-CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', 'redis://localhost:6379/0')
-CELERY_RESULT_BACKEND = os.environ.get('CELERY_RESULT_BACKEND', 'redis://localhost:6379/0')
+# Unified Redis & Celery Configuration (supports redis:// and rediss:// for ElastiCache with TLS / password)
+REDIS_URL = os.environ.get('REDIS_URL', '').strip()
+if REDIS_URL:
+    CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', REDIS_URL)
+    CELERY_RESULT_BACKEND = os.environ.get('CELERY_RESULT_BACKEND', REDIS_URL)
+    REDIS_CACHE_URL = os.environ.get('REDIS_CACHE_URL', REDIS_URL)
+else:
+    CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', 'redis://localhost:6379/0')
+    CELERY_RESULT_BACKEND = os.environ.get('CELERY_RESULT_BACKEND', 'redis://localhost:6379/0')
+    REDIS_CACHE_URL = os.environ.get('REDIS_CACHE_URL', 'redis://127.0.0.1:6379/1')
+
+if CELERY_BROKER_URL.startswith('rediss://'):
+    CELERY_REDIS_BACKEND_USE_SSL = {'ssl_cert_reqs': 'required'}
+    CELERY_BROKER_USE_SSL = {'ssl_cert_reqs': 'required'}
+
 CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
@@ -299,7 +354,7 @@ MOCK_SPARROW_SMS_SUCCESS = os.environ.get('MOCK_SPARROW_SMS_SUCCESS', 'true').lo
 CACHES = {
     'default': {
         'BACKEND': 'django.core.cache.backends.redis.RedisCache',
-        'LOCATION': os.environ.get('REDIS_CACHE_URL', 'redis://127.0.0.1:6379/1'),
+        'LOCATION': REDIS_CACHE_URL,
     }
 }
 
@@ -350,6 +405,90 @@ if SENTRY_DSN and not DEBUG:
         )
     except ImportError:
         pass
+
+
+# Structured JSON Logging Configuration (stdout and /var/log/cgms/*.log with request id, phone masking, secret redaction)
+LOG_DIR = Path(os.environ.get('LOG_DIR', '/var/log/cgms'))
+LOG_FILE = LOG_DIR / 'cgms.log'
+CAN_WRITE_LOG_FILE = False
+try:
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    with open(LOG_FILE, 'a'):
+        pass
+    CAN_WRITE_LOG_FILE = True
+except Exception:
+    CAN_WRITE_LOG_FILE = False
+
+LOG_HANDLERS = ['console']
+if CAN_WRITE_LOG_FILE:
+    LOG_HANDLERS.append('file')
+
+USE_STRUCTURED_LOGS = (not DEBUG) or (os.environ.get('STRUCTURED_LOGS', 'false').lower() in ('1', 'true', 'yes'))
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'json': {
+            '()': 'cgms_project.logging.MaskingJSONFormatter',
+        },
+        'standard': {
+            'format': '[%(asctime)s] %(levelname)s [%(name)s:%(lineno)s] %(message)s',
+            'datefmt': '%Y-%m-%d %H:%M:%S',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'json' if USE_STRUCTURED_LOGS else 'standard',
+        },
+    },
+    'root': {
+        'handlers': LOG_HANDLERS,
+        'level': os.environ.get('DJANGO_LOG_LEVEL', 'INFO'),
+    },
+    'loggers': {
+        'django': {
+            'handlers': LOG_HANDLERS,
+            'level': os.environ.get('DJANGO_LOG_LEVEL', 'INFO'),
+            'propagate': False,
+        },
+        'cgms_project': {
+            'handlers': LOG_HANDLERS,
+            'level': 'DEBUG' if DEBUG else 'INFO',
+            'propagate': False,
+        },
+        'grievances': {
+            'handlers': LOG_HANDLERS,
+            'level': 'DEBUG' if DEBUG else 'INFO',
+            'propagate': False,
+        },
+        'authentication': {
+            'handlers': LOG_HANDLERS,
+            'level': 'DEBUG' if DEBUG else 'INFO',
+            'propagate': False,
+        },
+        'masterdata': {
+            'handlers': LOG_HANDLERS,
+            'level': 'DEBUG' if DEBUG else 'INFO',
+            'propagate': False,
+        },
+        'notifications': {
+            'handlers': LOG_HANDLERS,
+            'level': 'DEBUG' if DEBUG else 'INFO',
+            'propagate': False,
+        },
+    },
+}
+
+if CAN_WRITE_LOG_FILE:
+    LOGGING['handlers']['file'] = {
+        'class': 'logging.handlers.RotatingFileHandler',
+        'filename': str(LOG_FILE),
+        'maxBytes': 10 * 1024 * 1024,  # 10 MB
+        'backupCount': 5,
+        'formatter': 'json',
+    }
 
 
 

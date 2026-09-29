@@ -273,7 +273,15 @@ export default function GrievanceMap({
       },
       (err) => {
         setIsLocating(false);
-        alert(`Location acquisition failed: ${err.message}`);
+        if (err.code === 1) { // PERMISSION_DENIED
+          alert('Location permission was denied. Please allow location access in your device/browser settings, or tap directly on the map to place your pin.\n\nस्थान अनुमति अस्वीकृत गरियो। कृपया उपकरण वा ब्राउजर सेटिङहरूमा अनुमति दिनुहोस्, वा नक्सामा सिधै ट्याप गर्नुहोस्।');
+        } else if (err.code === 2) { // POSITION_UNAVAILABLE
+          alert('GPS location unavailable. Please check your device location services or tap directly on the map to set location.\n\nस्थान प्राप्त गर्न सकिएन। नक्सामा सिधै ट्याप गर्नुहोस्।');
+        } else if (err.code === 3) { // TIMEOUT
+          alert('Location request timed out. Please try again or tap directly on the map.\n\nस्थान अनुरोधको समय समाप्त भयो। कृपया पुन: प्रयास गर्नुहोस्।');
+        } else {
+          alert(`Location acquisition failed: ${err.message}`);
+        }
       },
       { enableHighAccuracy: true, timeout: 10000 }
     );

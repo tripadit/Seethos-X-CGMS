@@ -39,7 +39,13 @@ class HasPartnerAPIKey(permissions.BasePermission):
             })
 
         # 1. Environment Matching Check
-        is_staging = getattr(settings, 'SPARROW_SMS_USE_MOCK', True) or getattr(settings, 'DEBUG', False)
+        env_val = getattr(settings, 'ENVIRONMENT', '').lower()
+        if env_val == 'production':
+            is_staging = False
+        elif env_val == 'staging':
+            is_staging = True
+        else:
+            is_staging = getattr(settings, 'SPARROW_SMS_USE_MOCK', True) or getattr(settings, 'DEBUG', False)
         is_sandbox_key = key_obj.prefix.startswith('cgms_test_') or key_obj.key_type == PartnerAPIKey.KeyType.SANDBOX
         is_live_key = key_obj.prefix.startswith('cgms_live_') or key_obj.key_type == PartnerAPIKey.KeyType.PRODUCTION
 

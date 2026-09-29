@@ -473,7 +473,7 @@ class StaffCitizenAccountSeparationTests(TestCase):
 
     def test_partner_otp_login_with_staff_phone_never_returns_staff_token(self):
         # 1. Partner requests OTP with staff member's phone
-        with override_settings(DEBUG=True, SPARROW_SMS_USE_MOCK=True):
+        with override_settings(ENVIRONMENT='staging', SPARROW_SMS_USE_MOCK=True):
             req_resp = self.client.post(
                 "/api/partner/v1/otp/request/",
                 {"phone": self.staff_phone},

@@ -1,8 +1,27 @@
+import os
 import uuid
 from datetime import timedelta
 from django.contrib.gis.db import models
 from django.conf import settings
 from django.utils import timezone
+
+
+def complaint_image_upload_path(instance, filename):
+    now = timezone.now()
+    return f"complaints/{now.year}/{now.month:02d}/{uuid.uuid4().hex}.jpg"
+
+
+def complaint_voice_upload_path(instance, filename):
+    now = timezone.now()
+    ext = os.path.splitext(filename)[1].lower() or '.mp3'
+    return f"complaints/{now.year}/{now.month:02d}/voice_{uuid.uuid4().hex}{ext}"
+
+
+def resolution_proof_upload_path(instance, filename):
+    now = timezone.now()
+    ext = os.path.splitext(filename)[1].lower() or '.jpg'
+    return f"resolutions/{now.year}/{now.month:02d}/{uuid.uuid4().hex}{ext}"
+
 
 class Complaint(models.Model):
     class Status(models.TextChoices):
@@ -84,8 +103,8 @@ class Complaint(models.Model):
     is_duplicate = models.BooleanField(default=False)
 
     # Attachments
-    image = models.ImageField(upload_to='complaints/images/', null=True, blank=True)
-    voice_note = models.FileField(upload_to='complaints/voice/', null=True, blank=True)
+    image = models.ImageField(upload_to=complaint_image_upload_path, null=True, blank=True)
+    voice_note = models.FileField(upload_to=complaint_voice_upload_path, null=True, blank=True)
 
     language = models.CharField(
         max_length=10,
@@ -95,7 +114,7 @@ class Complaint(models.Model):
     )
 
     # Resolution & Proof
-    resolution_proof = models.FileField(upload_to='complaints/resolutions/', null=True, blank=True)
+    resolution_proof = models.FileField(upload_to=resolution_proof_upload_path, null=True, blank=True)
     resolution_notes = models.TextField(blank=True)
     resolved_at = models.DateTimeField(null=True, blank=True)
     closed_at = models.DateTimeField(null=True, blank=True)

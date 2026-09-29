@@ -560,5 +560,141 @@ class CGMSCoreSystemTests(TestCase):
         self.assertEqual(track_res.data['replies'][0]['message'], exact_reply_text)
 
 
+from unittest.mock import patch
+import moto
+import boto3
+from storages.backends.s3boto3 import S3Boto3Storage
+from django.core.files.uploadedfile import SimpleUploadedFile
+from grievances.services.image_service import validate_and_process_image
+
+class S3MediaStorageTests(TestCase):
+    """
+    Test suite validating S3 storage pipeline:
+    - Unguessable object keys: complaints/<year>/<month>/<uuid>.jpg
+    - Private bucket objects and 5-minute presigned URLs for staff and authenticated citizen views
+    - Object deletion via storage.delete
+    - Privacy hardening: Public tracking endpoint NEVER exposes photo or media URLs
+    """
+    def setUp(self):
+        self.moto_s3 = moto.mock_aws()
+        self.moto_s3.start()
+
+        self.s3_client = boto3.client('s3', region_name='ap-south-1')
+        self.bucket_name = 'cgms-media-test-bucket'
+        try:
+            self.s3_client.create_bucket(
+                Bucket=self.bucket_name,
+                CreateBucketConfiguration={'LocationConstraint': 'ap-south-1'}
+            )
+        except Exception:
+            pass
+
+        self.custom_storage = S3Boto3Storage(
+            bucket_name=self.bucket_name,
+            region_name='ap-south-1',
+            default_acl='private',
+            querystring_auth=True,
+            querystring_expire=300
+        )
+
+        self.storage_patcher = patch('django.core.files.storage.default_storage._wrapped', self.custom_storage)
+        self.storage_patcher.start()
+
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+
+        self.user = User.objects.create_user(username='cit_s3', phone='+9779841112233')
+        self.citizen = Citizen.objects.create(user=self.user, phone='+9779841112233', full_name='S3 Citizen')
+        self.admin = User.objects.create_superuser(username='admin_s3', phone='+9779841112244', password='Password123!')
+        self.cat = Category.objects.create(
+            name='S3 Category',
+            code='S3CAT',
+            default_priority=Category.Priority.HIGH,
+            is_active=True
+        )
+        self.ward = Ward.objects.filter(number=1).first()
+
+    def tearDown(self):
+        self.storage_patcher.stop()
+        self.moto_s3.stop()
+
+    def _create_sample_jpeg(self):
+        import io
+        from PIL import Image
+        buf = io.BytesIO()
+        img = Image.new('RGB', (100, 100), color='blue')
+        img.save(buf, format='JPEG')
+        buf.seek(0)
+        return SimpleUploadedFile('sample.jpg', buf.read(), content_type='image/jpeg')
+
+    def test_s3_upload_presigned_url_and_deletion(self):
+        test_file = self._create_sample_jpeg()
+        processed_file = validate_and_process_image(test_file)
+
+        complaint = Complaint.objects.create(
+            token=Complaint.generate_token(),
+            citizen=self.citizen,
+            category=self.cat,
+            effective_ward=self.ward,
+            title='S3 Upload Test',
+            description='Testing S3 storage pipeline',
+            status=Complaint.Status.SUBMITTED,
+            image=processed_file
+        )
+
+        # 1. Object key format: complaints/<year>/<month>/<uuid>.jpg
+        now = timezone.now()
+        expected_prefix = f"complaints/{now.year}/{now.month:02d}/"
+        self.assertTrue(complaint.image.name.startswith(expected_prefix), f"Key {complaint.image.name} must start with {expected_prefix}")
+        self.assertTrue(complaint.image.name.endswith('.jpg'), "Key must have .jpg extension")
+
+        # 2. Verify object exists in mocked S3 bucket
+        head_resp = self.s3_client.head_object(Bucket=self.bucket_name, Key=complaint.image.name)
+        self.assertEqual(head_resp['ResponseMetadata']['HTTPStatusCode'], 200)
+
+        # 3. Presigned URL: short-lived (5 min / 300s)
+        image_url = complaint.image.url
+        self.assertIn(self.bucket_name, image_url)
+        self.assertTrue('X-Amz-Signature' in image_url or 'Signature' in image_url)
+        self.assertTrue('X-Amz-Expires=300' in image_url or 'Expires=' in image_url)
+
+        # 4. Staff detail endpoint exposes the presigned URL
+        self.client.force_authenticate(user=self.admin)
+        res_staff = self.client.get(f'/api/v1/grievances/{complaint.id}/')
+        self.assertEqual(res_staff.status_code, status.HTTP_200_OK)
+        self.assertIn(self.bucket_name, res_staff.data['image'])
+
+        # 5. Delete file via storage
+        storage_key = complaint.image.name
+        complaint.image.delete(save=False)
+        with self.assertRaises(Exception):
+            self.s3_client.head_object(Bucket=self.bucket_name, Key=storage_key)
+
+    def test_public_tracking_never_exposes_file_url(self):
+        test_file = self._create_sample_jpeg()
+        processed_file = validate_and_process_image(test_file)
+
+        complaint = Complaint.objects.create(
+            token=Complaint.generate_token(),
+            citizen=self.citizen,
+            category=self.cat,
+            effective_ward=self.ward,
+            title='Public Tracking Privacy Test',
+            description='Ensuring public tracking never shows photo URLs',
+            status=Complaint.Status.SUBMITTED,
+            image=processed_file
+        )
+
+        self.client.logout()
+        res_track = self.client.get(f'/api/v1/grievances/track/{complaint.token}/')
+        self.assertEqual(res_track.status_code, status.HTTP_200_OK)
+
+        # Explicitly verify no image, photo, or resolution_proof keys exist in tracking response
+        self.assertNotIn('image', res_track.data)
+        self.assertNotIn('photo', res_track.data)
+        self.assertNotIn('resolution_proof', res_track.data)
+        self.assertNotIn('voice_note', res_track.data)
+
+
 
 
