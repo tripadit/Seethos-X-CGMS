@@ -2541,3 +2541,29 @@ class SMSModeAndProductionSwitchTests(TestCase):
         self.assertEqual(res_usage.status_code, 200)
         self.assertEqual(res_usage.json()['sparrow_credits'], 450)
         self.assertEqual(mock_get.call_count, 1, "Dashboard /sms/usage/ endpoint must use cached credit lookup")
+
+    # 11. setup_ec2.sh starts production in SMS_MODE=test with allowlist and DEPLOY.md references sms_mode.sh
+    def test_11_setup_ec2_and_deploy_docs_sms_mode_test_reference(self):
+        root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '../..'))
+        setup_script = os.path.join(root_dir, 'deploy/setup_ec2.sh')
+        deploy_md_deploy = os.path.join(root_dir, 'deploy/DEPLOY.md')
+        deploy_md_docs = os.path.join(root_dir, 'docs/DEPLOY.md')
+
+        self.assertTrue(os.path.exists(setup_script))
+        with open(setup_script, 'r') as f:
+            setup_content = f.read()
+
+        # setup_ec2.sh must configure SMS_MODE=test and the official allowlist
+        self.assertIn('SMS_MODE=test', setup_content)
+        self.assertIn('SMS_ALLOWLIST=9867071401,9705689558', setup_content)
+        self.assertIn('sms_mode.sh" test', setup_content)
+
+        # Both deploy docs must reference sms_mode.sh and test mode
+        for doc_path in [deploy_md_deploy, deploy_md_docs]:
+            self.assertTrue(os.path.exists(doc_path))
+            with open(doc_path, 'r') as f:
+                doc_content = f.read()
+            self.assertIn('sms_mode.sh', doc_content)
+            self.assertIn('SMS_MODE=test', doc_content)
+            self.assertIn('9867071401', doc_content)
+

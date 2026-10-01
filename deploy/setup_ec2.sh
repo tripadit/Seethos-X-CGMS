@@ -48,7 +48,7 @@ else
 fi
 
 # 2. Update System & Install Core Packages
-echo -e "${BLUE}[1/11] Updating system and installing required packages...${NC}"
+echo -e "${BLUE}[1/12] Updating system and installing required packages...${NC}"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
 apt-get install -y \
@@ -88,7 +88,7 @@ fi
 echo -e "${GREEN}[+] Node.js version: $(node -v) | npm version: $(npm -v)${NC}"
 
 # 3. Create Dedicated User & Setup Directory Permissions
-echo -e "${BLUE}[2/11] Setting up 'cgms' service user and permissions...${NC}"
+echo -e "${BLUE}[2/12] Setting up 'cgms' service user and permissions...${NC}"
 if ! id "cgms" &>/dev/null; then
     useradd -m -s /bin/bash -U cgms
     echo -e "${GREEN}[+] Created system user: cgms${NC}"
@@ -109,7 +109,7 @@ chmod 750 /var/log/cgms /var/run/celery /var/run/gunicorn /var/backups/cgms
 
 # 4. Sync Codebase to /var/www/cgms if running from another location
 if [ "$SOURCE_DIR" != "$TARGET_DIR" ]; then
-    echo -e "${BLUE}[3/11] Syncing codebase to ${TARGET_DIR}...${NC}"
+    echo -e "${BLUE}[3/12] Syncing codebase to ${TARGET_DIR}...${NC}"
     # Backup .env if already present in target
     if [ -f "${TARGET_DIR}/backend/.env" ]; then
         cp "${TARGET_DIR}/backend/.env" "/tmp/cgms_backend_env_backup"
@@ -122,7 +122,7 @@ if [ "$SOURCE_DIR" != "$TARGET_DIR" ]; then
 fi
 
 # 5. PostgreSQL Database Initialization
-echo -e "${BLUE}[4/11] Initializing PostgreSQL database & PostGIS...${NC}"
+echo -e "${BLUE}[4/12] Initializing PostgreSQL database & PostGIS...${NC}"
 systemctl enable --now postgresql
 
 DB_NAME="cgms_db"
@@ -160,12 +160,12 @@ EOF
 echo -e "${GREEN}[+] PostgreSQL & PostGIS ready for '${DB_NAME}'${NC}"
 
 # 6. Redis Configuration
-echo -e "${BLUE}[5/11] Ensuring Redis service is active...${NC}"
+echo -e "${BLUE}[5/12] Ensuring Redis service is active...${NC}"
 systemctl enable --now redis-server
 echo -e "${GREEN}[+] Redis is active on 127.0.0.1:6379${NC}"
 
 # 7. Python Virtual Environment Setup
-echo -e "${BLUE}[6/11] Setting up Python virtual environment...${NC}"
+echo -e "${BLUE}[6/12] Setting up Python virtual environment...${NC}"
 if [ ! -d "${TARGET_DIR}/.venv" ]; then
     sudo -u cgms python3 -m venv "${TARGET_DIR}/.venv"
 fi
@@ -174,7 +174,7 @@ sudo -u cgms "${TARGET_DIR}/.venv/bin/pip" install -r "${TARGET_DIR}/backend/req
 echo -e "${GREEN}[+] Python dependencies installed.${NC}"
 
 # 8. Environment File Configuration (.env)
-echo -e "${BLUE}[7/11] Configuring production backend/.env...${NC}"
+echo -e "${BLUE}[7/12] Configuring production backend/.env...${NC}"
 ENV_FILE="${TARGET_DIR}/backend/.env"
 if [ ! -f "$ENV_FILE" ]; then
     SECRET_KEY="$(openssl rand -base64 36 | tr -dc 'a-zA-Z0-9!@#$%^&*(-_=+)' | head -c 50)"
@@ -210,13 +210,23 @@ STAFF_PORTAL_URL=https://${HOST_ARG}/staff/
 STAFF_PORTAL_BASE_URL=https://${HOST_ARG}/staff/
 
 SUPER_ADMIN_PHONE=9851000000
-SMS_ALLOWLIST=
 
-# Sparrow SMS (Nepal) - Controlled solely by this environment variable:
-# Set to 'true' for simulated mock SMS, or 'false' for live carrier SMS
+# SMS Runtime Gateway Mode & Protection:
+# 'mock': simulated (dev/tests only; blocked in production)
+# 'test': real SMS strictly restricted to allowlisted numbers
+# 'live': real SMS to all valid Nepali mobile numbers
+SMS_MODE=test
+SMS_ALLOWLIST=9867071401,9705689558
+
+# Sparrow SMS (Nepal) Gateway Credentials:
 SPARROW_SMS_USE_MOCK=false
 SPARROW_SMS_TOKEN=replace_with_sparrow_sms_token
 SPARROW_SMS_FROM=TheAlert
+
+# Configurable Quotas & Caps:
+OTP_HOURLY_CAP=200
+OTP_DAILY_CAP=1000
+SMS_DAILY_CAP=2000
 
 # WhatsApp (Meta) - Paused
 WHATSAPP_ENABLED=false
@@ -227,14 +237,28 @@ WARDS_ARE_PLACEHOLDER=False
 EOF
     chmod 600 "$ENV_FILE"
     chown cgms:cgms "$ENV_FILE"
-    echo -e "${GREEN}[+] Created production backend/.env with secure credentials.${NC}"
+    echo -e "${GREEN}[+] Created production backend/.env with secure credentials (SMS_MODE=test with allowlist).${NC}"
 else
     # Update ALLOWED_HOSTS & URLs with HOST_ARG if not already present
-    echo -e "${YELLOW}[*] Existing backend/.env retained.${NC}"
+    echo -e "${YELLOW}[*] Existing backend/.env retained. Ensuring production starts in SMS_MODE=test with allowlist...${NC}"
+    python3 -c "
+import sys, re
+path = '${ENV_FILE}'
+with open(path, 'r') as f:
+    c = f.read()
+def set_var(content, k, v):
+    p = re.compile(r'^' + re.escape(k) + r'=.*$', re.MULTILINE)
+    return p.sub(f'{k}={v}', content) if p.search(content) else content + f'\n{k}={v}'
+c = set_var(c, 'SMS_MODE', 'test')
+c = set_var(c, 'SMS_ALLOWLIST', '9867071401,9705689558')
+c = set_var(c, 'SPARROW_SMS_USE_MOCK', 'false')
+with open(path, 'w') as f:
+    f.write(c)
+"
 fi
 
 # 9. Frontend Builds
-echo -e "${BLUE}[8/11] Building React frontends (Citizen Portal & Staff Dashboard)...${NC}"
+echo -e "${BLUE}[8/12] Building React frontends (Citizen Portal & Staff Dashboard)...${NC}"
 cd "${TARGET_DIR}/citizen-portal"
 sudo -u cgms npm install --silent
 sudo -u cgms npm run build
@@ -245,7 +269,7 @@ sudo -u cgms npm run build
 echo -e "${GREEN}[+] Frontends built successfully.${NC}"
 
 # 10. Django Migrations, Seed Data & Static Files
-echo -e "${BLUE}[9/11] Running database migrations, seed data, and collectstatic...${NC}"
+echo -e "${BLUE}[9/12] Running database migrations, seed data, and collectstatic...${NC}"
 cd "${TARGET_DIR}/backend"
 sudo -u cgms "${TARGET_DIR}/.venv/bin/python" manage.py migrate --noinput
 sudo -u cgms "${TARGET_DIR}/.venv/bin/python" manage.py import_ward_boundaries || true
@@ -254,7 +278,7 @@ sudo -u cgms "${TARGET_DIR}/.venv/bin/python" manage.py collectstatic --noinput
 echo -e "${GREEN}[+] Django database & static assets prepared.${NC}"
 
 # 11. Systemd Services & Nginx
-echo -e "${BLUE}[10/11] Installing systemd services and Nginx configuration...${NC}"
+echo -e "${BLUE}[10/12] Installing systemd services and Nginx configuration...${NC}"
 cp "${TARGET_DIR}/deploy/cgms-gunicorn.service" /etc/systemd/system/
 cp "${TARGET_DIR}/deploy/cgms-celery-worker.service" /etc/systemd/system/
 cp "${TARGET_DIR}/deploy/cgms-celery-beat.service" /etc/systemd/system/
@@ -289,7 +313,7 @@ systemctl reload nginx
 systemctl enable nginx
 
 # 12. Security & Firewall (UFW + Fail2Ban)
-echo -e "${BLUE}[11/11] Applying firewall rules & Fail2Ban...${NC}"
+echo -e "${BLUE}[11/12] Applying firewall rules & Fail2Ban...${NC}"
 ufw default deny incoming
 ufw default allow outgoing
 ufw allow 22/tcp comment "SSH access"
@@ -298,6 +322,10 @@ ufw allow 443/tcp comment "HTTPS Production Traffic"
 ufw --force enable
 
 systemctl enable --now fail2ban
+
+# 13. Initialize SMS Gateway in TEST Mode with Allowlist
+echo -e "${BLUE}[12/12] Initializing SMS runtime gateway in TEST mode with allowlist...${NC}"
+ENV_FILE="${ENV_FILE}" bash "${TARGET_DIR}/deploy/sms_mode.sh" test
 
 echo -e "${GREEN}================================================================================"
 echo -e "  [+] CGMS Production Deployment on EC2 Complete!"
@@ -316,6 +344,13 @@ else
     echo -e "  sudo certbot certonly --webroot --webroot-path /var/www/letsencrypt -d ${HOST_ARG}"
 fi
 echo -e "  sudo systemctl reload nginx"
+echo ""
+echo -e "${YELLOW}--- SMS Gateway Management & Going Live ---${NC}"
+echo -e "  The system is running in SMS_MODE=test (Allowlist active: 2 testing numbers)."
+echo -e "  To check SMS status:              sudo /srv/cgms/current/deploy/sms_mode.sh status"
+echo -e "                                    (or: sudo bash ${TARGET_DIR}/deploy/sms_mode.sh status)"
+echo -e "  To test allowlisted numbers:      sudo /srv/cgms/current/deploy/sms_mode.sh test"
+echo -e "  To go live (enable all citizens): sudo /srv/cgms/current/deploy/sms_mode.sh live"
 echo ""
 echo -e "${YELLOW}--- Service Verification Commands ---${NC}"
 echo -e "  sudo systemctl status cgms-gunicorn"

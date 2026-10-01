@@ -70,6 +70,7 @@ The script will automatically:
 8. Install and start systemd services (`cgms-gunicorn`, `cgms-celery-worker`, `cgms-celery-beat`).
 9. Configure Nginx with rate limiting, security headers, SPA routing, and proxying.
 10. Configure UFW firewall and Fail2ban.
+11. Initialize the SMS gateway safely in `SMS_MODE=test` with allowlisted numbers (`9867071401`, `9705689558`).
 
 ---
 
@@ -231,18 +232,35 @@ sudo certbot renew --dry-run
 
 ## 5. Post-Deployment Configuration & Verification
 
-### 5.1 Sparrow SMS Gateway Configuration
-1. Obtain the production token and Sender ID from Sparrow SMS Nepal.
-2. Edit `/var/www/cgms/backend/.env`:
+### 5.1 SMS Gateway Mode Management & Production Go-Live (`sms_mode.sh`)
+Production deployments initialized via `setup_ec2.sh` start safely in `SMS_MODE=test` with allowlisted numbers (`9867071401`, `9705689558`). All SMS mode transitions, allowlist management, and go-live verification are handled by `deploy/sms_mode.sh` rather than separate manual steps or separate golive scripts.
+
+1. **Verify Gateway Status & Allowlist**:
    ```bash
-   SPARROW_SMS_USE_MOCK=false
-   SPARROW_SMS_TOKEN=your_production_token_here
-   SPARROW_SMS_FROM=TheAlert
+   sudo /srv/cgms/current/deploy/sms_mode.sh status
+   # Or from repo directory:
+   sudo bash deploy/sms_mode.sh status
    ```
-3. Restart Celery worker:
+
+2. **Conduct Smoke Testing in TEST Mode**:
+   Use an allowlisted phone to verify citizen OTP login and grievance tracking SMS. Real SMS is delivered **only** to allowlisted numbers during this stage. Any non-allowlisted number is blocked with `BLOCKED_BY_ALLOWLIST`.
+   To re-apply or verify test mode:
    ```bash
-   sudo systemctl restart cgms-celery-worker
+   sudo /srv/cgms/current/deploy/sms_mode.sh test
    ```
+
+3. **Go Live for All Citizens (LIVE Mode)**:
+   When ready to enable SMS dispatches across all valid Nepali mobile numbers:
+   ```bash
+   sudo /srv/cgms/current/deploy/sms_mode.sh live
+   ```
+   This command automatically:
+   - Sets `SMS_MODE=live` and clears `SMS_ALLOWLIST` in the environment configuration.
+   - Records the transition in `AuditLog` (`actor="server"`, `old_mode="test"`, `new_mode="live"`).
+   - Restarts Gunicorn WSGI and Celery worker/beat services.
+   - Probes `/api/v1/config-status/` to confirm live mode is active and outputs `Verification: PASS`.
+
+*(Note: `golive.sh` is now handled directly by `deploy/sms_mode.sh live`.)*
 
 ### 5.2 Super Admin Account Setup
 To set the password for the super admin:

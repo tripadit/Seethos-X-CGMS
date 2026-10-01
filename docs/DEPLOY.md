@@ -156,6 +156,8 @@ Ensure key settings:
 - `CORS_ALLOW_ALL_ORIGINS=False`
 - `CORS_ALLOWED_ORIGINS=https://YOUR_DOMAIN_HERE`
 - `DB_PORT=6432` *(Connect via PgBouncer)*
+- `SMS_MODE=test` *(Initial production boot starts safely in 'test' mode with allowlist)*
+- `SMS_ALLOWLIST=9867071401,9705689558`
 - `SPARROW_SMS_USE_MOCK=false`
 - `SPARROW_SMS_TOKEN=<production_carrier_token>`
 - `SMS_DAILY_CAP=2000`
@@ -305,28 +307,39 @@ dropdb -U postgres cgms_restore_test
 
 ---
 
-## 10. Go-Live Smoke Test
+## 10. SMS Mode Management & Production Go-Live (`sms_mode.sh`)
 
-Perform this end-to-end verification once the production server is live:
+Production SMS gateway management and go-live verification are handled entirely by `deploy/sms_mode.sh` rather than a separate golive step.
 
-1. **Citizen Portal Login**:
-   - Navigate to `https://YOUR_DOMAIN_HERE/`.
-   - Enter your personal mobile number to request an OTP.
-   - Confirm receipt of **SMS #1** (OTP verification code).
-   - Enter code to log in.
+### 10.1 Safe Initial Boot (`SMS_MODE=test`)
+When deployed via `setup_ec2.sh`, the system boots safely in `SMS_MODE=test` with allowlisted numbers (`9867071401`, `9705689558`):
+- Real SMS is dispatched **only** to allowlisted testing devices.
+- Any attempt to send SMS to any other citizen number is blocked with `BLOCKED_BY_ALLOWLIST`.
+- Prevents inadvertent SMS dispatches to real citizens during server provisioning.
 
-2. **File a Grievance**:
-   - File a complaint under Ward 1 (Infrastructure & Roads) with an attached photo.
-   - Confirm receipt of **SMS #2** (Submission confirmation with unguessable token `CGMS-YYYY-XXXXXX-YYYYYYYYYY`).
+### 10.2 Smoke Testing in TEST Mode
+1. Verify the active runtime mode and allowlist count:
+   ```bash
+   sudo /srv/cgms/current/deploy/sms_mode.sh status
+   # Or from deployment path:
+   sudo bash /var/www/cgms/deploy/sms_mode.sh status
+   ```
+2. Perform smoke testing using an allowlisted mobile device:
+   - **Citizen Portal Login**: Request OTP on an allowlisted phone and verify arrival.
+   - **Grievance Submission**: Confirm receipt of tracking link SMS.
+   - **Department Head Alert**: Confirm assignment SMS arrival.
+   - **Staff Resolution**: Confirm resolution SMS arrival.
+   - **Non-allowlisted phone check**: Confirm non-allowlisted phones are safely blocked.
 
-3. **Department Head Alert**:
-   - Confirm the assigned Department Head receives **SMS #3** (New assignment alert).
+### 10.3 Going Live for All Citizens (`sms_mode.sh live`)
+When ready for municipal go-live across all valid Nepali mobile numbers:
+```bash
+sudo /srv/cgms/current/deploy/sms_mode.sh live
+```
+This single command automatically:
+1. Sets `SMS_MODE=live` and clears `SMS_ALLOWLIST` in `.env`.
+2. Writes an audit record to `AuditLog` (`actor="server"`, `old_mode="test"`, `new_mode="live"`).
+3. Restarts Gunicorn WSGI and Celery worker/beat services.
+4. Validates the switch via `/api/v1/config-status/` and outputs `Verification: PASS`.
 
-4. **Staff Resolution**:
-   - Log in to `https://YOUR_DOMAIN_HERE/staff/` as the department head.
-   - Mark the grievance as **RESOLVED** with detailed resolution notes.
-   - Confirm the citizen receives **SMS #4** (Resolution confirmation with tracking link).
-
-5. **Balance & Logs Verification**:
-   - Check Super Admin **Notification Logs** to confirm all 4 dispatches are marked `SENT`.
-   - Verify Sparrow SMS credit balance decreased by exactly the billable parts.
+*(Note: `golive.sh` is now handled by `deploy/sms_mode.sh live`.)*

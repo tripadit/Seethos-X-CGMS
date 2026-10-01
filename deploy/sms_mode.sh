@@ -19,6 +19,8 @@ if [ ! -f "$ENV_FILE" ]; then
     REPO_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
     if [ -f "/srv/cgms/.env" ]; then
         ENV_FILE="/srv/cgms/.env"
+    elif [ -f "/var/www/cgms/backend/.env" ]; then
+        ENV_FILE="/var/www/cgms/backend/.env"
     elif [ -f "${REPO_DIR}/backend/.env" ]; then
         ENV_FILE="${REPO_DIR}/backend/.env"
     fi
@@ -33,6 +35,9 @@ MANAGE_PY=""
 if [ -f "/srv/cgms/current/.venv/bin/python" ]; then
     PYTHON_BIN="/srv/cgms/current/.venv/bin/python"
     MANAGE_PY="/srv/cgms/current/backend/manage.py"
+elif [ -f "/var/www/cgms/.venv/bin/python" ]; then
+    PYTHON_BIN="/var/www/cgms/.venv/bin/python"
+    MANAGE_PY="/var/www/cgms/backend/manage.py"
 elif [ -f "${REPO_DIR}/.venv/bin/python" ]; then
     PYTHON_BIN="${REPO_DIR}/.venv/bin/python"
     MANAGE_PY="${REPO_DIR}/backend/manage.py"
