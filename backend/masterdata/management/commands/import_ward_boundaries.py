@@ -13,9 +13,12 @@ class Command(BaseCommand):
     )
 
     def add_arguments(self, parser):
+        default_geojson = Path(__file__).resolve().parent.parent.parent / 'data' / 'budhanilkantha_wards.geojson'
         parser.add_argument(
             'file_path',
             type=str,
+            nargs='?',
+            default=str(default_geojson),
             help="Path to the GeoJSON, Shapefile (.shp), or GeoPackage file containing ward boundaries."
         )
         parser.add_argument(
