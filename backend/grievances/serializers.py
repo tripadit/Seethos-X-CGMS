@@ -66,6 +66,7 @@ class ComplaintCreateSerializer(serializers.Serializer):
     longitude = serializers.FloatField(required=False, allow_null=True)
     manual_ward_id = serializers.IntegerField(required=False, allow_null=True)
     language = serializers.CharField(max_length=10, required=False, default='en')
+    full_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
     image = serializers.ImageField(required=False, allow_null=True)
     voice_note = serializers.FileField(required=False, allow_null=True)
 

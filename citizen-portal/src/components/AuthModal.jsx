@@ -29,6 +29,10 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   const handleRequestOtp = async (e) => {
     e.preventDefault();
     setError('');
+    if (!fullName || !fullName.trim()) {
+      setError(lang === 'ne' ? 'कृपया आफ्नो पूरा नाम अनिवार्य रूपमा लेख्नुहोस्।' : 'Full Name is compulsory. Please enter your name.');
+      return;
+    }
     if (!consent) {
       setError(t('consent_required_error'));
       return;
@@ -52,6 +56,10 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
     setError('');
+    if (!fullName || !fullName.trim()) {
+      setError(lang === 'ne' ? 'कृपया आफ्नो पूरा नाम अनिवार्य रूपमा लेख्नुहोस्।' : 'Full Name is compulsory. Please enter your name.');
+      return;
+    }
     if (!consent) {
       setError(t('consent_required_error'));
       return;
@@ -66,7 +74,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
       const res = await apiClient.post('/auth/citizen/verify-otp/', {
         phone,
         code: otpCode,
-        full_name: fullName,
+        full_name: fullName.trim(),
         whatsapp_consent: consent,
         preferred_language: lang,
       });
@@ -141,7 +149,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
-                  {t('full_name_label')} (Optional)
+                  {t('full_name_label')} <span className="text-red-500 font-bold">*</span>
                 </label>
                 <input
                   type="text"
@@ -149,6 +157,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder={t('full_name_placeholder')}
                   className="w-full px-3 py-2 text-sm border border-slate-300 rounded focus:ring-1 focus:ring-[#14273E] focus:border-[#14273E] outline-hidden bg-slate-50/50"
+                  required
                 />
               </div>
 
@@ -177,15 +186,22 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
             </form>
           ) : (
             <form onSubmit={handleVerifyOtp} className="space-y-4">
-              <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded flex items-center justify-between">
-                <span>Code sent to: <strong>{phone}</strong></span>
-                <button
-                  type="button"
-                  onClick={() => setStep('phone')}
-                  className="text-emerald-700 underline text-xs"
-                >
-                  Change
-                </button>
+              <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs rounded-md space-y-1">
+                <div className="flex items-center justify-between">
+                  <span>
+                    <strong>{fullName}</strong> ({phone})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setStep('phone')}
+                    className="text-emerald-700 underline text-xs font-semibold hover:text-emerald-900"
+                  >
+                    {lang === 'ne' ? 'सच्याउनुहोस्' : 'Change'}
+                  </button>
+                </div>
+                <div className="text-[11px] text-emerald-700">
+                  {lang === 'ne' ? '६-अंकको प्रमाणीकरण कोड मोबाइलमा पठाइएको छ।' : '6-digit verification code sent to your phone.'}
+                </div>
               </div>
 
               <div>

@@ -69,6 +69,15 @@ class ComplaintSubmitView(generics.CreateAPIView):
                 defaults={'phone': user.phone or 'N/A', 'full_name': user.get_full_name() or user.username}
             )
 
+        if data.get('full_name'):
+            new_name = data['full_name'].strip()
+            if new_name and citizen.full_name != new_name:
+                citizen.full_name = new_name
+                citizen.save(update_fields=['full_name'])
+                if hasattr(user, 'first_name') and user.first_name != new_name:
+                    user.first_name = new_name
+                    user.save(update_fields=['first_name'])
+
         category = Category.objects.get(id=data['category_id'])
         manual_ward = Ward.objects.filter(id=data['manual_ward_id']).first() if data.get('manual_ward_id') else None
 
