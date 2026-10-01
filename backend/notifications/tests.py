@@ -1907,6 +1907,7 @@ class NotificationSafetyTests(TestCase):
     def test_03_production_url_safety_check_rejects_localhost(self):
         with override_settings(
             DEBUG=False,
+            ALLOW_LOCAL_URLS=False,
             WHATSAPP_USE_MOCK=False,
             WHATSAPP_ACCESS_TOKEN='tok',
             WHATSAPP_PHONE_NUMBER_ID='num',
@@ -1924,6 +1925,7 @@ class NotificationSafetyTests(TestCase):
         # Valid production URLs pass
         with override_settings(
             DEBUG=False,
+            ALLOW_LOCAL_URLS=False,
             WHATSAPP_USE_MOCK=False,
             WHATSAPP_ACCESS_TOKEN='tok',
             WHATSAPP_PHONE_NUMBER_ID='num',
@@ -1940,6 +1942,7 @@ class NotificationSafetyTests(TestCase):
         # Elastic IP URLs pass (override NO DOMAIN NAMES requirement)
         with override_settings(
             DEBUG=False,
+            ALLOW_LOCAL_URLS=False,
             WHATSAPP_USE_MOCK=False,
             WHATSAPP_ACCESS_TOKEN='tok',
             WHATSAPP_PHONE_NUMBER_ID='num',
@@ -1956,6 +1959,7 @@ class NotificationSafetyTests(TestCase):
         # 127.0.0.1 is rejected
         with override_settings(
             DEBUG=False,
+            ALLOW_LOCAL_URLS=False,
             WHATSAPP_USE_MOCK=False,
             WHATSAPP_ACCESS_TOKEN='tok',
             WHATSAPP_PHONE_NUMBER_ID='num',

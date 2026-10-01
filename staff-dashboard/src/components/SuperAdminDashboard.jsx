@@ -966,6 +966,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                     <td className="py-3 px-4">
                       <div className="font-medium text-slate-800">{d.head_name || 'N/A'}</div>
                       {d.designation && <div className="text-[11px] text-slate-500">{d.designation}</div>}
+                      {d.email && <div className="text-[10px] text-blue-600 truncate max-w-[200px]" title={d.email}>{d.email}</div>}
                     </td>
                     <td className="py-3 px-4 font-mono">
                       {d.head_phone ? (

@@ -169,6 +169,7 @@ class CgmsTestRunner(DiscoverRunner):
         if not getattr(settings, 'SPARROW_SMS_FROM', '').strip():
             settings.SPARROW_SMS_FROM = 'TheAlert'
         settings.WHATSAPP_USE_MOCK = True
+        settings.ALLOW_LOCAL_URLS = False
         settings.CELERY_TASK_ALWAYS_EAGER = True
         settings.CELERY_TASK_STORE_EAGER_RESULT = True
         from django.core.cache import cache
