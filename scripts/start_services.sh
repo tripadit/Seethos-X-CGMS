@@ -9,26 +9,31 @@ brew services start redis 2>/dev/null || redis-server --daemonize yes 2>/dev/nul
 
 echo "Starting Django API Server on http://localhost:8000..."
 cd "$PROJECT_ROOT/backend"
-nohup ../.venv/bin/python manage.py runserver 0.0.0.0:8000 > "$PROJECT_ROOT/logs_django.log" 2>&1 &
+nohup ../.venv/bin/python manage.py runserver 0.0.0.0:8000 </dev/null > "$PROJECT_ROOT/logs_django.log" 2>&1 &
 echo $! > "$PROJECT_ROOT/.pid_django"
+disown || true
 
 echo "Starting Celery Worker..."
-nohup ../.venv/bin/celery -A cgms_project worker -P solo -l info > "$PROJECT_ROOT/logs_celery_worker.log" 2>&1 &
+nohup ../.venv/bin/celery -A cgms_project worker -P solo -Q default,sms,celery -l info </dev/null > "$PROJECT_ROOT/logs_celery_worker.log" 2>&1 &
 echo $! > "$PROJECT_ROOT/.pid_celery_worker"
+disown || true
 
 echo "Starting Celery Beat..."
-nohup ../.venv/bin/celery -A cgms_project beat -l info > "$PROJECT_ROOT/logs_celery_beat.log" 2>&1 &
+nohup ../.venv/bin/celery -A cgms_project beat -l info </dev/null > "$PROJECT_ROOT/logs_celery_beat.log" 2>&1 &
 echo $! > "$PROJECT_ROOT/.pid_celery_beat"
+disown || true
 
 echo "Starting Citizen Portal on http://localhost:5173..."
 cd "$PROJECT_ROOT/citizen-portal"
-nohup npm run dev > "$PROJECT_ROOT/logs_citizen_portal.log" 2>&1 &
+nohup npm run dev </dev/null > "$PROJECT_ROOT/logs_citizen_portal.log" 2>&1 &
 echo $! > "$PROJECT_ROOT/.pid_citizen"
+disown || true
 
 echo "Starting Staff Dashboard on http://localhost:5174..."
 cd "$PROJECT_ROOT/staff-dashboard"
-nohup npm run dev > "$PROJECT_ROOT/logs_staff_dashboard.log" 2>&1 &
+nohup npm run dev </dev/null > "$PROJECT_ROOT/logs_staff_dashboard.log" 2>&1 &
 echo $! > "$PROJECT_ROOT/.pid_staff"
+disown || true
 
 echo ""
 echo "========================================================="

@@ -13,11 +13,12 @@ for pidfile in "$PROJECT_ROOT"/.pid_*; do
     fi
 done
 
-# Fallback cleanup by process name
-pkill -f "runserver 0.0.0.0:8000" 2>/dev/null || true
-pkill -f "celery -A cgms_project worker" 2>/dev/null || true
-pkill -f "celery -A cgms_project beat" 2>/dev/null || true
-pkill -f "vite --port 5173" 2>/dev/null || true
-pkill -f "vite --port 5174" 2>/dev/null || true
+# Fallback cleanup by port and process name
+lsof -ti:8000 | xargs kill -9 2>/dev/null || true
+lsof -ti:5173 | xargs kill -9 2>/dev/null || true
+lsof -ti:5174 | xargs kill -9 2>/dev/null || true
+pkill -9 -f "manage.py runserver" 2>/dev/null || true
+pkill -9 -f "celery -A cgms_project" 2>/dev/null || true
+pkill -9 -f "vite" 2>/dev/null || true
 
 echo "All CGMS services stopped."
