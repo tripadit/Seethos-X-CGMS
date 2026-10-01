@@ -69,9 +69,6 @@ export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
               नेपाल सरकार • बागमती प्रदेश • बूढानीलकण्ठ नगर कार्यपालिका (Staff & Administrative Portal)
             </span>
           </div>
-          <div className="text-[11px] text-slate-400 font-mono">
-            Portal v1.0.0 • Secure Gateway
-          </div>
         </div>
       </div>
 
