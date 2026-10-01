@@ -468,7 +468,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-8">
+    <div className="max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-8">
       {/* Placeholder Ward Boundaries Notice Banner */}
       {wardsArePlaceholder && (
         <div className="mb-6 p-4 bg-amber-50 border border-amber-300 rounded-lg flex items-start space-x-3 text-amber-900 shadow-xs">
@@ -663,7 +663,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
           {/* Grievance Table */}
           <div className="bg-white rounded-lg border border-[#D5D0C7] shadow-xs overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
+              <table className="w-full min-w-[700px] text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
                     <th className="py-3 px-4">Token</th>
@@ -760,7 +760,8 @@ export default function SuperAdminDashboard({ activeSubTab }) {
           </div>
 
           <div className="bg-white rounded-lg border border-[#D5D0C7] shadow-xs overflow-hidden">
-            <table className="w-full text-left text-xs border-collapse">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[750px] text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
                   <th className="py-3 px-4">Department Name</th>
@@ -864,6 +865,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
@@ -881,7 +883,8 @@ export default function SuperAdminDashboard({ activeSubTab }) {
           </div>
 
           <div className="bg-white rounded-lg border border-[#D5D0C7] shadow-xs overflow-hidden">
-            <table className="w-full text-left text-xs border-collapse">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[650px] text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
                   <th className="py-3 px-4">Category Name</th>
@@ -935,6 +938,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         </div>
       )}
@@ -1004,68 +1008,70 @@ export default function SuperAdminDashboard({ activeSubTab }) {
           </div>
 
           <div className="bg-white rounded-lg border border-[#D5D0C7] shadow-xs overflow-hidden">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead>
-                <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
-                  <th className="py-3 px-4">Recipient</th>
-                  <th className="py-3 px-4">Channel Attempted</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4">Delivery Status</th>
-                  <th className="py-3 px-4">Fallback Used</th>
-                  <th className="py-3 px-4">SMS Parts</th>
-                  <th className="py-3 px-4">Message Summary</th>
-                  <th className="py-3 px-4">Timestamp</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {notificationLogs.map((log) => (
-                  <tr key={log.id} className="hover:bg-slate-50">
-                    <td className="py-3 px-4 font-mono font-bold text-slate-900">{log.recipient}</td>
-                    <td className="py-3 px-4 font-semibold">{log.channel_attempted}</td>
-                    <td className="py-3 px-4">
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                        log.status === 'SENT' ? 'bg-emerald-100 text-emerald-800' :
-                        log.status === 'FALLBACK_SENT' ? 'bg-purple-100 text-purple-900' :
-                        'bg-red-100 text-red-800'
-                      }`}>
-                        {log.status}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4">
-                      {log.delivery_status ? (
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase inline-flex items-center gap-1 ${
-                          log.delivery_status === 'delivered' ? 'bg-blue-100 text-blue-800' :
-                          log.delivery_status === 'read' ? 'bg-emerald-100 text-emerald-800' :
-                          log.delivery_status === 'failed' ? 'bg-red-100 text-red-800' :
-                          'bg-slate-100 text-slate-800'
-                        }`}>
-                          <span>{log.delivery_status}</span>
-                          {log.meta_error_code && <span className="font-mono text-[9px]">({log.meta_error_code})</span>}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400 font-mono text-[10px]">—</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4">
-                      {log.fallback_used ? (
-                        <span className="font-bold text-purple-800 bg-purple-50 px-2 py-0.5 rounded border border-purple-200">
-                          YES ({log.fallback_channel})
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">NO</span>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 font-mono text-[11px] text-slate-700">
-                      {log.sms_parts ? `${log.sms_parts} seg` : '—'}
-                    </td>
-                    <td className="py-3 px-4 text-slate-600 line-clamp-1 max-w-xs">{log.content}</td>
-                    <td className="py-3 px-4 text-slate-500 font-mono text-[11px]">
-                      {log.created_at?.slice(0, 19).replace('T', ' ')}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[850px] text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
+                    <th className="py-3 px-4">Recipient</th>
+                    <th className="py-3 px-4">Channel Attempted</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4">Delivery Status</th>
+                    <th className="py-3 px-4">Fallback Used</th>
+                    <th className="py-3 px-4">SMS Parts</th>
+                    <th className="py-3 px-4">Message Summary</th>
+                    <th className="py-3 px-4">Timestamp</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {notificationLogs.map((log) => (
+                    <tr key={log.id} className="hover:bg-slate-50">
+                      <td className="py-3 px-4 font-mono font-bold text-slate-900">{log.recipient}</td>
+                      <td className="py-3 px-4 font-semibold">{log.channel_attempted}</td>
+                      <td className="py-3 px-4">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          log.status === 'SENT' ? 'bg-emerald-100 text-emerald-800' :
+                          log.status === 'FALLBACK_SENT' ? 'bg-purple-100 text-purple-900' :
+                          'bg-red-100 text-red-800'
+                        }`}>
+                          {log.status}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4">
+                        {log.delivery_status ? (
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase inline-flex items-center gap-1 ${
+                            log.delivery_status === 'delivered' ? 'bg-blue-100 text-blue-800' :
+                            log.delivery_status === 'read' ? 'bg-emerald-100 text-emerald-800' :
+                            log.delivery_status === 'failed' ? 'bg-red-100 text-red-800' :
+                            'bg-slate-100 text-slate-800'
+                          }`}>
+                            <span>{log.delivery_status}</span>
+                            {log.meta_error_code && <span className="font-mono text-[9px]">({log.meta_error_code})</span>}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 font-mono text-[10px]">—</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
+                        {log.fallback_used ? (
+                          <span className="font-bold text-purple-800 bg-purple-50 px-2 py-0.5 rounded border border-purple-200">
+                            YES ({log.fallback_channel})
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">NO</span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-[11px] text-slate-700">
+                        {log.sms_parts ? `${log.sms_parts} seg` : '—'}
+                      </td>
+                      <td className="py-3 px-4 text-slate-600 line-clamp-1 max-w-xs">{log.content}</td>
+                      <td className="py-3 px-4 text-slate-500 font-mono text-[11px]">
+                        {log.created_at?.slice(0, 19).replace('T', ' ')}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -1112,7 +1118,8 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                 No unmatched replies found for the selected filter.
               </div>
             ) : (
-              <table className="w-full text-left text-xs border-collapse">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[800px] text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
                     <th className="py-3 px-4">ID</th>
@@ -1169,6 +1176,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
           </div>
         </div>
@@ -1201,51 +1209,53 @@ export default function SuperAdminDashboard({ activeSubTab }) {
             ) : auditLogs.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500">No audit log entries recorded yet.</div>
             ) : (
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
-                    <th className="py-3 px-4">Timestamp</th>
-                    <th className="py-3 px-4">Action</th>
-                    <th className="py-3 px-4">Performed By</th>
-                    <th className="py-3 px-4">Target Entity</th>
-                    <th className="py-3 px-4">IP Address</th>
-                    <th className="py-3 px-4">Details</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {auditLogs.map((log) => (
-                    <tr key={log.id} className="hover:bg-slate-50">
-                      <td className="py-3 px-4 font-mono text-slate-600 text-[11px]">
-                        {log.timestamp?.slice(0, 19).replace('T', ' ')}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                          log.action === 'FAILED_LOGIN' ? 'bg-red-100 text-red-800' :
-                          log.action === 'PASSWORD_RESET' ? 'bg-purple-100 text-purple-800' :
-                          log.action === 'REASSIGNMENT' ? 'bg-blue-100 text-blue-800' :
-                          log.action === 'CONTACT_CHANGE' ? 'bg-amber-100 text-amber-800' :
-                          log.action === 'API_KEY_ACTION' ? 'bg-indigo-100 text-indigo-800' :
-                          'bg-slate-100 text-slate-800'
-                        }`}>
-                          {log.action}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 font-medium text-slate-800">
-                        {log.performed_by_name || log.performed_by_username || 'System / Anonymous'}
-                      </td>
-                      <td className="py-3 px-4 font-mono text-slate-700">
-                        {log.target_entity} {log.target_id && `(#${log.target_id})`}
-                      </td>
-                      <td className="py-3 px-4 font-mono text-slate-500 text-[11px]">
-                        {log.ip_address || '—'}
-                      </td>
-                      <td className="py-3 px-4 font-mono text-slate-600 text-[11px] max-w-xs truncate">
-                        {JSON.stringify(log.details)}
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[700px] text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
+                      <th className="py-3 px-4">Timestamp</th>
+                      <th className="py-3 px-4">Action</th>
+                      <th className="py-3 px-4">Performed By</th>
+                      <th className="py-3 px-4">Target Entity</th>
+                      <th className="py-3 px-4">IP Address</th>
+                      <th className="py-3 px-4">Details</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {auditLogs.map((log) => (
+                      <tr key={log.id} className="hover:bg-slate-50">
+                        <td className="py-3 px-4 font-mono text-slate-600 text-[11px]">
+                          {log.timestamp?.slice(0, 19).replace('T', ' ')}
+                        </td>
+                        <td className="py-3 px-4">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                            log.action === 'FAILED_LOGIN' ? 'bg-red-100 text-red-800' :
+                            log.action === 'PASSWORD_RESET' ? 'bg-purple-100 text-purple-800' :
+                            log.action === 'REASSIGNMENT' ? 'bg-blue-100 text-blue-800' :
+                            log.action === 'CONTACT_CHANGE' ? 'bg-amber-100 text-amber-800' :
+                            log.action === 'API_KEY_ACTION' ? 'bg-indigo-100 text-indigo-800' :
+                            'bg-slate-100 text-slate-800'
+                          }`}>
+                            {log.action}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 font-medium text-slate-800">
+                          {log.performed_by_name || log.performed_by_username || 'System / Anonymous'}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-slate-700">
+                          {log.target_entity} {log.target_id && `(#${log.target_id})`}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-slate-500 text-[11px]">
+                          {log.ip_address || '—'}
+                        </td>
+                        <td className="py-3 px-4 font-mono text-slate-600 text-[11px] max-w-xs truncate">
+                          {JSON.stringify(log.details)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         </div>
@@ -1293,7 +1303,8 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                 No active partner API keys exist. Click "Generate Partner Key" to authorize an external mobile client.
               </div>
             ) : (
-              <table className="w-full text-left text-xs border-collapse">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[700px] text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
                     <th className="py-3 px-4">Client Name</th>
@@ -1338,6 +1349,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                   ))}
                 </tbody>
               </table>
+              </div>
             )}
           </div>
         </div>
@@ -1346,8 +1358,8 @@ export default function SuperAdminDashboard({ activeSubTab }) {
       {/* Reassign Modal */}
       {reassignModalOpen && targetComplaint && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden">
-            <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between shrink-0">
               <div>
                 <span className="text-[10px] text-slate-400 uppercase tracking-wider">Super Admin Override</span>
                 <h3 className="text-base font-serif-civic font-bold">Manual Reassignment</h3>
@@ -1357,7 +1369,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
               </button>
             </div>
 
-            <form onSubmit={handleReassign} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleReassign} className="p-4 sm:p-6 space-y-4 text-xs overflow-y-auto grow">
               <div className="p-3 bg-blue-50 border border-blue-200 text-blue-900 rounded leading-relaxed">
                 <strong>Rule Note:</strong> Manual reassignment by Super Admin gives the newly-assigned department a <strong>FRESH SLA window</strong> from the moment of reassignment, not the original deadline.
               </div>
@@ -1414,8 +1426,8 @@ export default function SuperAdminDashboard({ activeSubTab }) {
       {/* Phone Change Modal */}
       {phoneChangeModalOpen && selectedDept && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden">
-            <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between shrink-0">
               <div>
                 <span className="text-[10px] text-slate-400 uppercase tracking-wider">Audit Security Flow</span>
                 <h3 className="text-base font-serif-civic font-bold">Update Department Contact Phone</h3>
@@ -1425,7 +1437,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
               </button>
             </div>
 
-            <div className="p-6 text-xs">
+            <div className="p-4 sm:p-6 text-xs overflow-y-auto grow">
               <div className="mb-4">
                 <span className="text-slate-500 block">Department:</span>
                 <strong className="text-slate-900 text-sm">{selectedDept.name}</strong>
@@ -1498,8 +1510,8 @@ export default function SuperAdminDashboard({ activeSubTab }) {
       {/* Audit History Modal */}
       {historyModalOpen && selectedDept && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full border border-[#D5D0C7] overflow-hidden">
-            <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between">
+          <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full border border-[#D5D0C7] overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between shrink-0">
               <div>
                 <span className="text-[10px] text-slate-400 uppercase tracking-wider">Immutable Audit Trail</span>
                 <h3 className="text-base font-serif-civic font-bold">{selectedDept.name} Contact History</h3>
@@ -1509,13 +1521,14 @@ export default function SuperAdminDashboard({ activeSubTab }) {
               </button>
             </div>
 
-            <div className="p-6 text-xs max-h-[70vh] overflow-y-auto">
+            <div className="p-4 sm:p-6 text-xs max-h-[70vh] overflow-y-auto grow">
               {historyLoading ? (
                 <div className="p-4 text-center text-slate-500">Loading audit history...</div>
               ) : deptHistory.length === 0 ? (
                 <div className="p-4 text-center text-slate-500">No phone modifications logged for this department yet.</div>
               ) : (
-                <table className="w-full text-left border-collapse">
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[600px] text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-100 text-slate-700 font-semibold border-b border-slate-200">
                       <th className="py-2 px-3">Changed At</th>
@@ -1559,6 +1572,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                     ))}
                   </tbody>
                 </table>
+                </div>
               )}
             </div>
           </div>
@@ -1568,8 +1582,8 @@ export default function SuperAdminDashboard({ activeSubTab }) {
       {/* Edit Category Modal */}
       {editCategoryModalOpen && editingCategory && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden">
-            <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between shrink-0">
               <div>
                 <span className="text-[10px] text-slate-400 uppercase tracking-wider">Rule Engine Configuration</span>
                 <h3 className="text-base font-serif-civic font-bold">Edit Category: {editingCategory.name}</h3>
@@ -1579,7 +1593,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
               </button>
             </div>
 
-            <form onSubmit={handleSaveCategory} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleSaveCategory} className="p-4 sm:p-6 space-y-4 text-xs overflow-y-auto grow">
               <div>
                 <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
                   Default Department
@@ -1655,8 +1669,8 @@ export default function SuperAdminDashboard({ activeSubTab }) {
       {/* Assign Unmatched Reply Modal */}
       {assignModalOpen && selectedUnmatched && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-lg shadow-xl max-w-lg w-full border border-[#D5D0C7] overflow-hidden">
-            <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between">
+          <div className="bg-white rounded-lg shadow-xl max-w-lg w-full border border-[#D5D0C7] overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between shrink-0">
               <div>
                 <span className="text-[10px] text-slate-400 uppercase tracking-wider">Super Admin Assignment</span>
                 <h3 className="text-base font-serif-civic font-bold">Assign WhatsApp Reply to Grievance</h3>
@@ -1666,7 +1680,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
               </button>
             </div>
 
-            <form onSubmit={handleAssignUnmatched} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleAssignUnmatched} className="p-4 sm:p-6 space-y-4 text-xs overflow-y-auto grow">
               <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded leading-relaxed">
                 <strong>Attention:</strong> Assigning this reply will log it as the department's official response and dispatch the raw text directly to the citizen via WhatsApp/SMS fallback.
               </div>
@@ -1905,8 +1919,8 @@ export default function SuperAdminDashboard({ activeSubTab }) {
       {/* Temporary Password Display Modal */}
       {tempPasswordModalOpen && tempPasswordInfo && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden">
-            <div className="bg-indigo-900 text-white px-6 py-4 flex items-center justify-between">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="bg-indigo-900 text-white px-6 py-4 flex items-center justify-between shrink-0">
               <div>
                 <span className="text-[10px] text-indigo-300 uppercase tracking-wider font-mono">Credentials Reset</span>
                 <h3 className="text-base font-serif-civic font-bold">Temporary Staff Password</h3>
@@ -1916,7 +1930,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
               </button>
             </div>
 
-            <div className="p-6 space-y-4 text-xs">
+            <div className="p-4 sm:p-6 space-y-4 text-xs overflow-y-auto grow">
               <div className="p-3 bg-rose-50 border border-rose-200 text-rose-900 rounded leading-relaxed">
                 <strong>CRITICAL NOTICE:</strong> This temporary password will <strong>NEVER be shown again</strong>. Share it securely with the department head. They will be required to change it upon first login.
               </div>
@@ -1962,8 +1976,8 @@ export default function SuperAdminDashboard({ activeSubTab }) {
       {/* Generate Partner Key Modal */}
       {newKeyModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden">
-            <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between shrink-0">
               <div>
                 <span className="text-[10px] text-slate-400 uppercase tracking-wider font-mono">External Integration</span>
                 <h3 className="text-base font-serif-civic font-bold">Generate Partner API Key</h3>
@@ -1974,7 +1988,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
             </div>
 
             {createdKeyResult ? (
-              <div className="p-6 space-y-4 text-xs">
+              <div className="p-4 sm:p-6 space-y-4 text-xs overflow-y-auto grow">
                 <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded leading-relaxed">
                   <strong>CRITICAL:</strong> Copy your API key now. For security purposes, it will <strong>NEVER be displayed again</strong>.
                 </div>
@@ -2017,7 +2031,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                 </button>
               </div>
             ) : (
-              <form onSubmit={handleCreatePartnerKey} className="p-6 space-y-4 text-xs">
+              <form onSubmit={handleCreatePartnerKey} className="p-4 sm:p-6 space-y-4 text-xs overflow-y-auto grow">
                 <div>
                   <label className="block font-semibold text-slate-700 uppercase tracking-wider mb-1">
                     Client / Application Name <span className="text-red-500">*</span>

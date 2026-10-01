@@ -77,7 +77,7 @@ export default function GrievanceMap({
   initialLng = null,
   interactive = true,
   onLocationSelect = null,
-  height = '340px'
+  height = null
 }) {
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
@@ -310,8 +310,8 @@ export default function GrievanceMap({
       {/* Map container */}
       <div
         ref={mapContainerRef}
-        style={{ height, minHeight: height }}
-        className="w-full rounded-lg border border-slate-300 shadow-inner z-0 overflow-hidden relative"
+        style={height ? { height, minHeight: height } : undefined}
+        className={`w-full rounded-lg border border-slate-300 shadow-inner z-0 overflow-hidden relative ${!height ? 'h-[250px] sm:h-[350px]' : ''}`}
       />
 
       {/* Under Map Status Indicator */}

@@ -33,15 +33,15 @@ export default function FeedbackModal({ isOpen, onClose, token, onFeedbackSubmit
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-      <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden">
-        <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between">
+      <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden max-h-[90vh] flex flex-col">
+        <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between shrink-0">
           <h3 className="text-base font-serif-civic font-bold">{t('feedback_title')}</h3>
           <button onClick={onClose} className="text-slate-400 hover:text-white p-1">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto grow">
           <p className="text-xs text-slate-600 leading-relaxed">
             {t('feedback_desc')} (Grievance #{token})
           </p>

@@ -34,8 +34,8 @@ export default function ReopenModal({ isOpen, onClose, token, daysRemaining, onR
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
-      <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden">
-        <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between">
+      <div className="bg-white rounded-lg shadow-xl max-w-md w-full border border-[#D5D0C7] overflow-hidden max-h-[90vh] flex flex-col">
+        <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between shrink-0">
           <div className="flex items-center space-x-2">
             <RotateCcw className="w-5 h-5 text-amber-400" />
             <h3 className="text-base font-serif-civic font-bold">{t('reopen_title')}</h3>
@@ -45,7 +45,7 @@ export default function ReopenModal({ isOpen, onClose, token, daysRemaining, onR
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto grow">
           <div className="p-3 bg-amber-50 border border-amber-200 text-amber-900 rounded text-xs leading-relaxed">
             <div className="font-bold mb-1">Administrative Reopen Window: Active</div>
             You have <strong>{daysRemaining} days</strong> remaining to reopen this resolved grievance. Reopening will return it to municipal review for immediate departmental follow-up.

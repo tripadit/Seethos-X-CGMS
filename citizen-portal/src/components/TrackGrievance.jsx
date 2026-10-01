@@ -75,7 +75,7 @@ export default function TrackGrievance({ initialToken = '' }) {
   };
 
   return (
-    <div className="max-w-3xl mx-auto py-8 px-4">
+    <div className="max-w-3xl mx-auto py-5 sm:py-8 px-3 sm:px-4">
       {/* Search Header */}
       <div className="mb-6">
         <h2 className="text-2xl md:text-3xl font-serif-civic font-bold text-[#14273E] tracking-tight mb-2">
@@ -120,7 +120,7 @@ export default function TrackGrievance({ initialToken = '' }) {
       {complaint && (
         <div className="space-y-6">
           {/* Main Status & Token Card */}
-          <div className="bg-white rounded-lg border border-[#D5D0C7] p-6 shadow-xs">
+          <div className="bg-white rounded-lg border border-[#D5D0C7] p-4 sm:p-6 shadow-xs">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-4 border-b border-slate-200 gap-2">
               <div>
                 <span className="text-xs uppercase font-semibold text-slate-500 tracking-wider">
@@ -204,7 +204,7 @@ export default function TrackGrievance({ initialToken = '' }) {
           </div>
 
           {/* Lifecycle Progression Timeline */}
-          <div className="bg-white rounded-lg border border-[#D5D0C7] p-6 shadow-xs">
+          <div className="bg-white rounded-lg border border-[#D5D0C7] p-4 sm:p-6 shadow-xs">
             <h4 className="text-xs font-semibold text-slate-700 uppercase tracking-wider mb-6">
               {t('timeline_title')}
             </h4>
@@ -244,7 +244,7 @@ export default function TrackGrievance({ initialToken = '' }) {
           </div>
 
           {/* Department Status Updates (Direct Words, No AI) */}
-          <div className="bg-white rounded-lg border border-[#D5D0C7] p-6 shadow-xs">
+          <div className="bg-white rounded-lg border border-[#D5D0C7] p-4 sm:p-6 shadow-xs">
             <div className="flex items-center space-x-2 mb-4">
               <MessageSquare className="w-4 h-4 text-blue-700" />
               <h4 className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
@@ -273,7 +273,7 @@ export default function TrackGrievance({ initialToken = '' }) {
 
           {/* Resolution & Reopen Section */}
           {complaint.status === 'RESOLVED' && (
-            <div className="bg-emerald-50/60 rounded-lg border border-emerald-200 p-6 shadow-xs space-y-4">
+            <div className="bg-emerald-50/60 rounded-lg border border-emerald-200 p-4 sm:p-6 shadow-xs space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center space-x-2 text-emerald-900 font-bold text-sm">
                   <CheckCircle2 className="w-5 h-5 text-emerald-700" />

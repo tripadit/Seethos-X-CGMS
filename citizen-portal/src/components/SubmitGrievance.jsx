@@ -237,10 +237,10 @@ export default function SubmitGrievance({ onNavigateToTrack, citizen, onOpenAuth
   }
 
   return (
-    <div className="max-w-3xl mx-auto py-8 px-4">
+    <div className="max-w-3xl mx-auto py-5 sm:py-8 px-3 sm:px-4">
       {/* Introduction Banner */}
-      <div className="mb-8">
-        <h2 className="text-2xl md:text-3xl font-serif-civic font-bold text-[#14273E] tracking-tight mb-2">
+      <div className="mb-6 sm:mb-8">
+        <h2 className="text-xl sm:text-2xl md:text-3xl font-serif-civic font-bold text-[#14273E] tracking-tight mb-1.5 sm:mb-2">
           {t('form_heading')}
         </h2>
         <p className="text-sm text-slate-600 leading-relaxed">
@@ -446,7 +446,6 @@ export default function SubmitGrievance({ onNavigateToTrack, citizen, onOpenAuth
               initialLat={latitude || null}
               initialLng={longitude || null}
               onLocationSelect={handleLocationSelect}
-              height="360px"
             />
             {!citizen && (
               <div

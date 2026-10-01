@@ -170,7 +170,7 @@ export default function DepartmentHeadDashboard({ user }) {
   const breachedCount = complaints.filter(c => c.is_resolution_breached || c.is_reply_breached).length;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 py-8">
+    <div className="max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-8">
       {/* Page Header */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between pb-6 border-b border-slate-200 mb-6 gap-3">
         <div>
@@ -296,7 +296,7 @@ export default function DepartmentHeadDashboard({ user }) {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
+            <table className="w-full min-w-[650px] text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-100 text-slate-600 font-semibold border-b border-slate-200">
                   <th className="py-3 px-4">Token</th>
@@ -368,10 +368,10 @@ export default function DepartmentHeadDashboard({ user }) {
 
       {/* Detail & Action Modal Drawer */}
       {selectedComplaint && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="bg-white rounded-lg shadow-xl max-w-3xl w-full border border-[#D5D0C7] max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-3xl w-full border border-[#D5D0C7] max-h-[90vh] flex flex-col">
             {/* Drawer Header */}
-            <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between sticky top-0 z-20">
+            <div className="bg-[#14273E] text-white px-6 py-4 flex items-center justify-between shrink-0">
               <div>
                 <span className="text-xs text-slate-400 uppercase tracking-wider">Complaint Action Console</span>
                 <h3 className="text-lg font-mono font-bold">{selectedComplaint.token}</h3>
@@ -381,12 +381,12 @@ export default function DepartmentHeadDashboard({ user }) {
               </button>
             </div>
 
-            <div className="p-6 space-y-6">
+            <div className="p-4 sm:p-6 space-y-6 overflow-y-auto grow">
               {/* Summary */}
               <div className="bg-slate-50 p-4 rounded border border-slate-200 text-xs">
                 <h4 className="text-sm font-bold text-slate-900 mb-1">{selectedComplaint.title}</h4>
                 <p className="text-slate-700 leading-relaxed mb-3">{selectedComplaint.description}</p>
-                <div className="grid grid-cols-3 gap-2 text-slate-600 border-t border-slate-200 pt-2 text-[11px]">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-slate-600 border-t border-slate-200 pt-2 text-[11px]">
                   <div>Citizen: <strong>{selectedComplaint.citizen_name}</strong> ({selectedComplaint.citizen_phone})</div>
                   <div>Ward: <strong>Ward {selectedComplaint.effective_ward?.number}</strong></div>
                   <div>Priority: <strong>{selectedComplaint.priority}</strong></div>
