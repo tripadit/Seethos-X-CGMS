@@ -9,17 +9,29 @@ def production_safety_check(app_configs, force=False, **kwargs):
         return []
 
     errors = []
+    env_name = getattr(settings, 'ENVIRONMENT', '').lower()
+    from notifications.services.sms_email_service import get_effective_sms_mode
+    effective_sms = get_effective_sms_mode()
+    if env_name == 'production' and effective_sms == 'mock':
+        errors.append(
+            Error(
+                "Production safety check failed (ENVIRONMENT=production). Refusing to start when SMS_MODE is 'mock'.",
+                hint="Set SMS_MODE to 'test' or 'live' in production .env.",
+                id="notifications.E004"
+            )
+        )
+
     if getattr(settings, 'DEBUG', True) is False:
         active_mocks = []
         whatsapp_enabled = getattr(settings, 'WHATSAPP_ENABLED', False)
 
         if whatsapp_enabled and getattr(settings, 'WHATSAPP_USE_MOCK', False):
             active_mocks.append('WHATSAPP_USE_MOCK')
-        # Sparrow SMS mock mode is controlled solely by SPARROW_SMS_USE_MOCK in the environment (.env)
-        # It is valid to run with SPARROW_SMS_USE_MOCK=True in any environment (e.g. testing, staging, or dry-run).
+        # Sparrow SMS mock mode is controlled solely by SPARROW_SMS_USE_MOCK / SMS_MODE in the environment (.env)
+        # It is valid to run with SPARROW_SMS_USE_MOCK=True in development/staging.
         # Only when SPARROW_SMS_USE_MOCK is False (real SMS dispatches) do we require live credentials.
         missing_creds = []
-        sparrow_mock = getattr(settings, 'SPARROW_SMS_USE_MOCK', True)
+        sparrow_mock = (effective_sms == 'mock')
         if not sparrow_mock:
             if not getattr(settings, 'SPARROW_SMS_TOKEN', '').strip():
                 missing_creds.append('SPARROW_SMS_TOKEN')
@@ -60,7 +72,6 @@ def production_safety_check(app_configs, force=False, **kwargs):
             )
 
         # Check S3 media storage when ENVIRONMENT=production
-        env_name = getattr(settings, 'ENVIRONMENT', '').lower()
         allow_local = getattr(settings, 'ALLOW_LOCAL_STORAGE', False)
         if env_name == 'production' and not allow_local:
             s3_errors = []
@@ -88,10 +99,11 @@ class NotificationsConfig(AppConfig):
         from django.conf import settings
         from django.core.exceptions import ImproperlyConfigured
         import sys
-        # When running manage.py runserver, gunicorn, etc. with DEBUG=False, enforce startup block
+        # When running manage.py runserver, gunicorn, etc. with DEBUG=False or ENVIRONMENT=production, enforce startup block
         # Skip during manage.py test or makemigrations unless explicitly testing
         is_testing = 'test' in sys.argv or 'makemigrations' in sys.argv or 'migrate' in sys.argv
-        if getattr(settings, 'DEBUG', True) is False and not is_testing:
+        env_name = getattr(settings, 'ENVIRONMENT', '').lower()
+        if (getattr(settings, 'DEBUG', True) is False or env_name == 'production') and not is_testing:
             errs = production_safety_check(None)
             if errs:
                 raise ImproperlyConfigured(errs[0].msg)

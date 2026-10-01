@@ -97,21 +97,29 @@ export default function SuperAdminDashboard({ activeSubTab }) {
     }
   };
 
+  const [configStatus, setConfigStatus] = useState(null);
+
+  const fetchConfigStatus = async () => {
+    try {
+      const res = await apiClient.get('/config-status/');
+      if (res.data) {
+        setConfigStatus(res.data);
+        if (res.data.wards_are_placeholder) {
+          setWardsArePlaceholder(true);
+        }
+        if (res.data.whatsapp_enabled) {
+          setWhatsappEnabled(true);
+          fetchWhatsAppHealth();
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load config status:', err);
+    }
+  };
+
   useEffect(() => {
     fetchNotificationLogs();
-    apiClient.get('/config-status/')
-      .then(res => {
-        if (res.data) {
-          if (res.data.wards_are_placeholder) {
-            setWardsArePlaceholder(true);
-          }
-          if (res.data.whatsapp_enabled) {
-            setWhatsappEnabled(true);
-            fetchWhatsAppHealth();
-          }
-        }
-      })
-      .catch(() => {});
+    fetchConfigStatus();
   }, []);
 
   // Filters for Complaints
@@ -178,6 +186,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
       setDepartments(deptRes.data.results || deptRes.data);
       setCategories(catRes.data.results || catRes.data);
       setWards(wardRes.data.results || wardRes.data);
+      fetchConfigStatus();
     } catch (e) {
       console.error('Error fetching admin data:', e);
     } finally {
@@ -536,6 +545,173 @@ export default function SuperAdminDashboard({ activeSubTab }) {
           >
             {refreshingHealth ? 'Checking...' : 'Check Status'}
           </button>
+        </div>
+      )}
+
+      {/* Top Operations Header Bar: Badge & Overview */}
+      <div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white p-4 rounded-lg border border-[#D5D0C7] shadow-xs">
+        <div>
+          <div className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+            Budhanilkantha Municipality CGMS Gateway
+          </div>
+          <h1 className="text-xl font-bold font-serif-civic text-[#14273E]">
+            Super Administration & System Controls
+          </h1>
+        </div>
+        {/* SMS Status Badge */}
+        {configStatus && (
+          <div className="flex items-center">
+            {configStatus.sms_mode === 'live' ? (
+              <span className="inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-xs">
+                <span className="w-2.5 h-2.5 rounded-full mr-2 bg-emerald-500 animate-pulse"></span>
+                SMS: LIVE — all citizens
+              </span>
+            ) : configStatus.sms_mode === 'test' ? (
+              <span className="inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-900 border border-amber-300 shadow-xs">
+                <span className="w-2.5 h-2.5 rounded-full mr-2 bg-amber-500"></span>
+                SMS: TEST — only {configStatus.allowlist_count ?? 0} allowlisted numbers receive SMS
+              </span>
+            ) : (
+              <span className="inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-200 text-slate-800 border border-slate-300 shadow-xs">
+                <span className="w-2.5 h-2.5 rounded-full mr-2 bg-slate-500"></span>
+                SMS: MOCK — no messages sent
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* SMS Usage Today Panel */}
+      {configStatus && (
+        <div className="mb-6 bg-white p-4 rounded-lg border border-[#D5D0C7] shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 mb-4 border-b border-slate-100 gap-1">
+            <div className="flex items-center space-x-2">
+              <span className="w-2 h-2 rounded-full bg-[#14273E]"></span>
+              <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wide">
+                SMS Usage Today
+              </h3>
+            </div>
+            <span className="text-[11px] text-slate-500 italic">
+              Read-only. Caps are changed in .env only.
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-4">
+            {/* OTPs This Hour */}
+            <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
+              <div className="flex justify-between items-center text-xs mb-1.5">
+                <span className="font-medium text-slate-600">OTPs This Hour</span>
+                <span className="font-bold text-slate-800 font-mono">
+                  {configStatus.otp_hourly_count || 0} / {configStatus.otp_hourly_cap || 200}
+                </span>
+              </div>
+              <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+                <div
+                  className={`h-2 rounded-full transition-all duration-300 ${
+                    ((configStatus.otp_hourly_count || 0) / (configStatus.otp_hourly_cap || 200)) >= 1
+                      ? 'bg-red-600'
+                      : ((configStatus.otp_hourly_count || 0) / (configStatus.otp_hourly_cap || 200)) >= 0.8
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                  }`}
+                  style={{
+                    width: `${Math.min(100, Math.round(((configStatus.otp_hourly_count || 0) / (configStatus.otp_hourly_cap || 200)) * 100))}%`
+                  }}
+                />
+              </div>
+              <div className="text-[10px] text-slate-500 text-right mt-1">
+                {Math.min(100, Math.round(((configStatus.otp_hourly_count || 0) / (configStatus.otp_hourly_cap || 200)) * 100))}% used
+              </div>
+            </div>
+
+            {/* OTPs Today */}
+            <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
+              <div className="flex justify-between items-center text-xs mb-1.5">
+                <span className="font-medium text-slate-600">OTPs Today</span>
+                <span className="font-bold text-slate-800 font-mono">
+                  {configStatus.otp_daily_count || 0} / {configStatus.otp_daily_cap || 1000}
+                </span>
+              </div>
+              <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+                <div
+                  className={`h-2 rounded-full transition-all duration-300 ${
+                    ((configStatus.otp_daily_count || 0) / (configStatus.otp_daily_cap || 1000)) >= 1
+                      ? 'bg-red-600'
+                      : ((configStatus.otp_daily_count || 0) / (configStatus.otp_daily_cap || 1000)) >= 0.8
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                  }`}
+                  style={{
+                    width: `${Math.min(100, Math.round(((configStatus.otp_daily_count || 0) / (configStatus.otp_daily_cap || 1000)) * 100))}%`
+                  }}
+                />
+              </div>
+              <div className="text-[10px] text-slate-500 text-right mt-1">
+                {Math.min(100, Math.round(((configStatus.otp_daily_count || 0) / (configStatus.otp_daily_cap || 1000)) * 100))}% used
+              </div>
+            </div>
+
+            {/* SMS Today */}
+            <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
+              <div className="flex justify-between items-center text-xs mb-1.5">
+                <span className="font-medium text-slate-600">SMS Today</span>
+                <span className="font-bold text-slate-800 font-mono">
+                  {configStatus.sms_daily_count || 0} / {configStatus.sms_daily_cap || 2000}
+                </span>
+              </div>
+              <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+                <div
+                  className={`h-2 rounded-full transition-all duration-300 ${
+                    ((configStatus.sms_daily_count || 0) / (configStatus.sms_daily_cap || 2000)) >= 1
+                      ? 'bg-red-600'
+                      : ((configStatus.sms_daily_count || 0) / (configStatus.sms_daily_cap || 2000)) >= 0.8
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                  }`}
+                  style={{
+                    width: `${Math.min(100, Math.round(((configStatus.sms_daily_count || 0) / (configStatus.sms_daily_cap || 2000)) * 100))}%`
+                  }}
+                />
+              </div>
+              <div className="text-[10px] text-slate-500 text-right mt-1">
+                {Math.min(100, Math.round(((configStatus.sms_daily_count || 0) / (configStatus.sms_daily_cap || 2000)) * 100))}% used
+              </div>
+            </div>
+
+            {/* Sparrow Credit Balance */}
+            <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 flex flex-col justify-between">
+              <div className="text-xs font-medium text-slate-600">Sparrow Credit Balance</div>
+              <div className="mt-1">
+                <div className="text-lg font-bold text-slate-900 font-mono">
+                  {configStatus.sparrow_credits != null
+                    ? Number(configStatus.sparrow_credits).toLocaleString()
+                    : (configStatus.sms_mode === 'mock' ? 'Mock Active' : 'N/A')}
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  {configStatus.sms_mode === 'mock'
+                    ? 'Offline simulation mode'
+                    : (configStatus.sparrow_credits != null && configStatus.sparrow_credits < 500
+                        ? 'Low credit alert (< 500)'
+                        : 'Live gateway credit balance')}
+                </div>
+              </div>
+            </div>
+
+            {/* Estimated Complaints Covered */}
+            <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 flex flex-col justify-between">
+              <div className="text-xs font-medium text-slate-600">Complaints Covered</div>
+              <div className="mt-1">
+                <div className="text-lg font-bold text-slate-900 font-mono">
+                  {configStatus.estimated_complaints_remaining != null
+                    ? `~${Number(configStatus.estimated_complaints_remaining).toLocaleString()}`
+                    : (configStatus.sms_mode === 'mock' ? 'Unlimited' : 'N/A')}
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  {`Avg ${(configStatus.avg_credits_per_complaint || 5.0).toFixed(1)} credits/complaint (7d)`}
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

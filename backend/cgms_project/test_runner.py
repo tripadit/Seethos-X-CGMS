@@ -26,6 +26,7 @@ class CgmsTestRunner(DiscoverRunner):
     def setup_test_environment(self, **kwargs):
         super().setup_test_environment(**kwargs)
         settings.SPARROW_SMS_USE_MOCK = True
+        settings.SMS_MODE = 'mock'
         settings.WHATSAPP_USE_MOCK = True
         settings.CELERY_TASK_ALWAYS_EAGER = True
         settings.CELERY_TASK_STORE_EAGER_RESULT = True

@@ -1,3 +1,6 @@
+import os
+import subprocess
+import tempfile
 import json
 import hmac
 import hashlib
@@ -2162,6 +2165,275 @@ class NotificationIdempotencyTests(TestCase):
 
         logs = NotificationLog.objects.filter(recipient=phone, message_type="CITIZEN_RESOLUTION_NOTICE")
         self.assertEqual(logs.count(), 1)
+
+
+class SMSModeAndProductionSwitchTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    # 1. mock mode: no HTTP call ever
+    @override_settings(SMS_MODE='mock', SPARROW_SMS_USE_MOCK=True, SPARROW_SMS_TOKEN='test_token', SPARROW_SMS_FROM='TheAlert')
+    @patch('requests.post')
+    def test_01_mock_mode_no_http_call_ever(self, mock_post):
+        res = send_sparrow_sms(
+            recipient='9800000001',
+            message_type='CITIZEN_LOGIN_OTP',
+            content='Your OTP is 123456'
+        )
+        self.assertTrue(res['success'])
+        self.assertTrue(res['mock'])
+        mock_post.assert_not_called()
+
+    # 2. test mode: allowlisted sent, non-allowlisted blocked, empty allowlist blocks all
+    @override_settings(
+        SMS_MODE='test',
+        SPARROW_SMS_USE_MOCK=False,
+        SMS_ALLOWLIST=['9867071401', '9705689558'],
+        SPARROW_SMS_TOKEN='test_token',
+        SPARROW_SMS_FROM='TheAlert'
+    )
+    @patch('requests.post')
+    def test_02_test_mode_allowlist_enforcement(self, mock_post):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"response_code": 200, "response": "Success"}
+        mock_post.return_value = mock_resp
+
+        # a) Allowlisted number is dispatched via HTTP
+        res_allowed = send_sparrow_sms(
+            recipient='9867071401',
+            message_type='TEST_MSG',
+            content='Test message'
+        )
+        self.assertTrue(res_allowed['success'])
+        mock_post.assert_called_once()
+        mock_post.reset_mock()
+
+        # b) Non-allowlisted number is BLOCKED_BY_ALLOWLIST
+        res_blocked = send_sparrow_sms(
+            recipient='9841234567',
+            message_type='TEST_MSG',
+            content='Test message'
+        )
+        self.assertFalse(res_blocked['success'])
+        self.assertEqual(res_blocked['reason'], 'BLOCKED_BY_ALLOWLIST')
+        mock_post.assert_not_called()
+
+        # c) Empty allowlist blocks all dispatches
+        with override_settings(SMS_ALLOWLIST=[]):
+            res_empty = send_sparrow_sms(
+                recipient='9867071401',
+                message_type='TEST_MSG',
+                content='Test message'
+            )
+            self.assertFalse(res_empty['success'])
+            self.assertEqual(res_empty['reason'], 'BLOCKED_BY_ALLOWLIST')
+            mock_post.assert_not_called()
+
+    # 3. live mode with DEBUG=False: valid number sent, invalid number rejected, test number blocked
+    @override_settings(
+        SMS_MODE='live',
+        DEBUG=False,
+        SPARROW_SMS_USE_MOCK=False,
+        SPARROW_SMS_TOKEN='test_token',
+        SPARROW_SMS_FROM='TheAlert'
+    )
+    @patch('requests.post')
+    def test_03_live_mode_debug_false(self, mock_post):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"response_code": 200, "response": "Success"}
+        mock_post.return_value = mock_resp
+
+        # a) Valid Nepali mobile number is dispatched
+        res_valid = send_sparrow_sms(
+            recipient='9841234567',
+            message_type='LIVE_MSG',
+            content='Official municipal update'
+        )
+        self.assertTrue(res_valid['success'])
+        mock_post.assert_called_once()
+        mock_post.reset_mock()
+
+        # b) Invalid number is rejected before network dispatch
+        with self.assertRaises(ValueError):
+            normalize_sparrow_phone('12345')
+        res_invalid = send_sparrow_sms(
+            recipient='12345',
+            message_type='LIVE_MSG',
+            content='Invalid phone format'
+        )
+        self.assertFalse(res_invalid['success'])
+        self.assertEqual(res_invalid['response_code'], 1011)
+        mock_post.assert_not_called()
+
+        # c) Test number (e.g. 9800000001) is strictly blocked
+        res_test_num = send_sparrow_sms(
+            recipient='9800000001',
+            message_type='LIVE_MSG',
+            content='Attempting real send to test range'
+        )
+        self.assertFalse(res_test_num['success'])
+        self.assertEqual(res_test_num['reason'], 'TEST_PHONE_NUMBER_REJECTED')
+        mock_post.assert_not_called()
+
+    # 4. live mode with DEBUG=True: falls back to test mode
+    @override_settings(
+        SMS_MODE='live',
+        DEBUG=True,
+        SPARROW_SMS_USE_MOCK=False,
+        SMS_ALLOWLIST=['9867071401'],
+        SPARROW_SMS_TOKEN='test_token',
+        SPARROW_SMS_FROM='TheAlert'
+    )
+    @patch('requests.post')
+    def test_04_live_mode_debug_true_falls_back_to_test(self, mock_post):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {"response_code": 200, "response": "Success"}
+        mock_post.return_value = mock_resp
+
+        # Non-allowlisted number is blocked because it fell back to 'test' mode
+        res = send_sparrow_sms(
+            recipient='9841234567',
+            message_type='DEV_TEST',
+            content='Should be blocked'
+        )
+        self.assertFalse(res['success'])
+        self.assertEqual(res['reason'], 'BLOCKED_BY_ALLOWLIST')
+        mock_post.assert_not_called()
+
+        # Allowlisted number is sent
+        res_allow = send_sparrow_sms(
+            recipient='9867071401',
+            message_type='DEV_TEST',
+            content='Should be sent'
+        )
+        self.assertTrue(res_allow['success'])
+        mock_post.assert_called_once()
+
+    # 5. production + mock refuses to start
+    def test_05_production_with_mock_refuses_to_start(self):
+        with override_settings(
+            ENVIRONMENT='production',
+            SMS_MODE='mock',
+            SPARROW_SMS_USE_MOCK=True,
+            DEBUG=False
+        ):
+            errors = production_safety_check(None, force=True)
+            error_ids = [e.id for e in errors]
+            self.assertIn('notifications.E004', error_ids)
+            mock_err = next(e for e in errors if e.id == 'notifications.E004')
+            self.assertIn("Refusing to start when SMS_MODE is 'mock'", mock_err.msg)
+
+    # 6. sms_mode.sh: run it against a temporary .env and check the result
+    def test_06_sms_mode_script_execution(self):
+        script_path = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), '../../deploy/sms_mode.sh')
+        )
+        self.assertTrue(os.path.exists(script_path), f"Script not found at {script_path}")
+
+        with tempfile.NamedTemporaryFile('w', delete=False) as tf:
+            tf.write("SMS_MODE=mock\nSPARROW_SMS_USE_MOCK=true\nSMS_ALLOWLIST=\n")
+            temp_env = tf.name
+
+        try:
+            # 1. Test status action
+            res_status = subprocess.run(
+                [script_path, 'status'],
+                env={**os.environ, 'ENV_FILE': temp_env},
+                capture_output=True,
+                text=True
+            )
+            self.assertEqual(res_status.returncode, 0)
+            self.assertIn('Current SMS Mode: mock', res_status.stdout)
+            self.assertIn('Allowlisted numbers count: 0', res_status.stdout)
+
+            # 2. Test test action with SKIP_VERIFY=true
+            res_test = subprocess.run(
+                [script_path, 'test'],
+                env={**os.environ, 'ENV_FILE': temp_env, 'SKIP_VERIFY': 'true'},
+                capture_output=True,
+                text=True
+            )
+            self.assertEqual(res_test.returncode, 0)
+            self.assertIn('Verification: PASS', res_test.stdout)
+            with open(temp_env, 'r') as f:
+                content = f.read()
+            self.assertIn('SMS_MODE=test', content)
+            self.assertIn('SMS_ALLOWLIST=9867071401,9705689558', content)
+
+            # Status now shows test with 2 allowlisted numbers
+            res_status_2 = subprocess.run(
+                [script_path, 'status'],
+                env={**os.environ, 'ENV_FILE': temp_env},
+                capture_output=True,
+                text=True
+            )
+            self.assertEqual(res_status_2.returncode, 0)
+            self.assertIn('Current SMS Mode: test', res_status_2.stdout)
+            self.assertIn('Allowlisted numbers count: 2', res_status_2.stdout)
+
+            # 3. Test live action with SKIP_VERIFY=true
+            res_live = subprocess.run(
+                [script_path, 'live'],
+                env={**os.environ, 'ENV_FILE': temp_env, 'SKIP_VERIFY': 'true'},
+                capture_output=True,
+                text=True
+            )
+            self.assertEqual(res_live.returncode, 0)
+            self.assertIn('Verification: PASS', res_live.stdout)
+            with open(temp_env, 'r') as f:
+                content = f.read()
+            self.assertIn('SMS_MODE=live', content)
+            self.assertIn('SMS_ALLOWLIST=', content)
+            # Ensure allowlist is empty in live mode
+            for line in content.splitlines():
+                if line.startswith('SMS_ALLOWLIST='):
+                    self.assertEqual(line, 'SMS_ALLOWLIST=')
+
+            # Status now shows live with 0 allowlisted numbers
+            res_status_3 = subprocess.run(
+                [script_path, 'status'],
+                env={**os.environ, 'ENV_FILE': temp_env},
+                capture_output=True,
+                text=True
+            )
+            self.assertEqual(res_status_3.returncode, 0)
+            self.assertIn('Current SMS Mode: live', res_status_3.stdout)
+            self.assertIn('Allowlisted numbers count: 0', res_status_3.stdout)
+
+        finally:
+            if os.path.exists(temp_env):
+                os.remove(temp_env)
+
+    # 7. The 80% alert fires once per day
+    @override_settings(
+        OTP_DAILY_CAP=1000,
+        SUPER_ADMIN_PHONE='9705689558',
+        SMS_MODE='mock',
+        SPARROW_SMS_USE_MOCK=True
+    )
+    def test_07_eighty_percent_alert_fires_once_per_day(self):
+        from django.core.cache import cache
+        from notifications.services.sms_email_service import check_80_percent_cap_warnings
+        today = timezone.now().strftime('%Y-%m-%d')
+        cache.set(f"cgms_otp_daily_count_{today}", 805)
+
+        with patch('notifications.services.sms_email_service.send_sparrow_sms') as mock_send:
+            mock_send.return_value = {'success': True}
+            # First trigger -> fires
+            check_80_percent_cap_warnings()
+            self.assertEqual(mock_send.call_count, 1)
+            call_kwargs = mock_send.call_args[1]
+            self.assertEqual(call_kwargs['message_type'], 'OTP_DAILY_80_WARNING')
+            self.assertIn('CGMS: OTP daily usage at 80% (805/1000)', call_kwargs['content'])
+
+            # Second trigger on same day -> suppressed
+            check_80_percent_cap_warnings()
+            self.assertEqual(mock_send.call_count, 1, "80% alert must fire only ONCE per day per cap")
+
 
 
 

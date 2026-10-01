@@ -146,6 +146,7 @@ class AuditLog(models.Model):
         CONTACT_CHANGE = 'CONTACT_CHANGE', 'Department Contact Change'
         PASSWORD_RESET = 'PASSWORD_RESET', 'Password Reset'
         API_KEY_ACTION = 'API_KEY_ACTION', 'Partner API Key Action'
+        SMS_MODE_CHANGE = 'SMS_MODE_CHANGE', 'SMS Mode Change'
 
     action = models.CharField(max_length=50, choices=Action.choices, db_index=True)
     performed_by = models.ForeignKey(

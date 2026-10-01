@@ -15,15 +15,39 @@ def config_status_view(request):
     Returns non-sensitive runtime configuration status.
     Used by E2E verification to confirm running server mode without exposing secrets.
     """
-    from notifications.services.sms_email_service import is_daily_cap_exceeded, get_daily_sms_count
+    from notifications.services.sms_email_service import (
+        is_daily_cap_exceeded,
+        get_daily_sms_count,
+        get_otp_hourly_count,
+        get_otp_daily_count,
+        get_effective_sms_mode,
+        get_sms_allowlist_count,
+        check_sparrow_sms_credit,
+        get_avg_credits_per_complaint_7d,
+        get_estimated_complaints_remaining,
+    )
     db_name = settings.DATABASES['default']['NAME']
+    sms_mode = get_effective_sms_mode()
+    allowlist_count = get_sms_allowlist_count()
+    credit_info = check_sparrow_sms_credit()
+    credit_balance = credit_info.get('credits')
+
     return Response({
         "sms_mock": bool(getattr(settings, 'SPARROW_SMS_USE_MOCK', True)),
+        "sms_mode": sms_mode,
+        "allowlist_count": allowlist_count,
         "debug": bool(getattr(settings, 'DEBUG', False)),
         "db_name": str(db_name),
-        "sms_daily_cap": int(getattr(settings, 'SMS_DAILY_CAP', 2000)),
+        "otp_hourly_count": get_otp_hourly_count(),
+        "otp_hourly_cap": int(getattr(settings, 'OTP_HOURLY_CAP', 200)),
+        "otp_daily_count": get_otp_daily_count(),
+        "otp_daily_cap": int(getattr(settings, 'OTP_DAILY_CAP', 1000)),
         "sms_daily_count": get_daily_sms_count(),
+        "sms_daily_cap": int(getattr(settings, 'SMS_DAILY_CAP', 2000)),
         "sms_daily_cap_exceeded": is_daily_cap_exceeded(),
+        "sparrow_credits": credit_balance,
+        "avg_credits_per_complaint": get_avg_credits_per_complaint_7d(),
+        "estimated_complaints_remaining": get_estimated_complaints_remaining(credit_balance),
     })
 
 

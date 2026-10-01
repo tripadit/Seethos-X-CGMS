@@ -47,8 +47,124 @@ def normalize_sparrow_phone(phone: str) -> str:
     return cleaned
 
 
+from datetime import timedelta
 from django.core.cache import cache
 from django.utils import timezone
+
+
+def mask_phone(phone: str) -> str:
+    """
+    Masks a phone number, preserving only the last 2 digits.
+    Never prints full phone numbers in logs, responses, or error messages.
+    e.g. '9867071401' -> '********01'
+    """
+    if not phone:
+        return ''
+    s = str(phone).strip()
+    if len(s) <= 2:
+        return '**'
+    return '*' * (len(s) - 2) + s[-2:]
+
+
+def get_effective_sms_mode() -> str:
+    """
+    Resolves the active SMS_MODE with strict production-safety rules:
+    - 'mock': no real SMS at all (default for local dev and tests).
+    - 'test': real SMS ONLY to numbers in SMS_ALLOWLIST; everything else is blocked.
+    - 'live': real SMS to any valid Nepali mobile number, protected by rate limits and caps.
+
+    Rules:
+    - If SPARROW_SMS_USE_MOCK is explicitly True, it acts as an alias forcing 'mock'.
+    - DEBUG=True can never use 'live' (falls back to 'test' and logs a warning).
+    - If not configured, defaults to 'mock'.
+    """
+    sparrow_mock = getattr(settings, 'SPARROW_SMS_USE_MOCK', None)
+    mode = getattr(settings, 'SMS_MODE', None)
+    raw_allowlist = getattr(settings, 'SMS_ALLOWLIST', None)
+
+    if sparrow_mock is False:
+        if mode in ('test', 'live'):
+            effective = mode
+        elif raw_allowlist:
+            effective = 'test'
+        else:
+            effective = 'live'
+    elif mode in ('mock', 'test', 'live'):
+        effective = mode
+    elif sparrow_mock is True:
+        effective = 'mock'
+    else:
+        effective = 'mock'
+
+    if getattr(settings, 'DEBUG', False) and effective == 'live':
+        logger.warning(
+            "[SMS_MODE Safety] DEBUG=True can never use 'live' SMS_MODE. Falling back to 'test' mode."
+        )
+        return 'test'
+    return effective
+
+
+def get_clean_allowlist() -> list:
+    """Returns normalized 10-digit mobile numbers from SMS_ALLOWLIST."""
+    raw = getattr(settings, 'SMS_ALLOWLIST', [])
+    if isinstance(raw, str):
+        raw = [p.strip() for p in raw.split(',') if p.strip()]
+    clean = []
+    for item in raw:
+        try:
+            clean.append(normalize_sparrow_phone(item))
+        except ValueError:
+            pass
+    return clean
+
+
+def get_sms_allowlist_count() -> int:
+    """Returns the total number of allowlisted numbers configured."""
+    return len(get_clean_allowlist())
+
+
+def get_avg_credits_per_complaint_7d() -> float:
+    """
+    Computes average SMS credits consumed per complaint over the last 7 days.
+    Falls back to 5.0 credits/complaint if no complaint history exists.
+    """
+    try:
+        from django.db.models import Sum, Q
+        from notifications.models import NotificationLog
+        seven_days_ago = timezone.now() - timedelta(days=7)
+        logs = NotificationLog.objects.filter(
+            complaint__isnull=False,
+            created_at__gte=seven_days_ago,
+            status__in=['SENT', 'FALLBACK_SENT']
+        ).filter(
+            Q(channel_attempted='SMS') | Q(fallback_channel='SMS')
+        )
+        total_parts = logs.aggregate(total=Sum('sms_parts'))['total'] or 0
+        complaint_count = logs.values('complaint_id').distinct().count()
+        if complaint_count > 0 and total_parts > 0:
+            return round(float(total_parts) / float(complaint_count), 2)
+    except Exception as e:
+        logger.debug(f"Could not compute 7d credit average: {e}")
+    return 5.0
+
+
+def get_estimated_complaints_remaining(credits_available: Optional[int]) -> Optional[int]:
+    """
+    Estimates the number of complaints covered by the remaining credits:
+    credits ÷ average credits per complaint over the last 7 days (or ÷ 5 if no history).
+    """
+    if credits_available is None:
+        return None
+    try:
+        credits_int = int(credits_available)
+        if credits_int <= 0:
+            return 0
+        avg = get_avg_credits_per_complaint_7d()
+        if avg <= 0:
+            avg = 5.0
+        return int(credits_int / avg)
+    except Exception:
+        return None
 
 def get_daily_sms_count() -> int:
     """Returns the total billable SMS parts dispatched today across all channels."""
@@ -107,7 +223,7 @@ def increment_otp_counts(parts: int = 1) -> None:
 def alert_super_admin_cap(reason: str) -> None:
     """Alerts the super admin when SMS or OTP quota caps are hit."""
     super_admin_phone = getattr(settings, 'SUPER_ADMIN_PHONE', '9705689558')
-    logger.error(f"[SMS/OTP Cap Alert] Alerting Super Admin {super_admin_phone}: {reason}")
+    logger.error(f"[SMS/OTP Cap Alert] Alerting Super Admin {mask_phone(super_admin_phone)}: {reason}")
     try:
         send_sparrow_sms(
             recipient=super_admin_phone,
@@ -118,12 +234,77 @@ def alert_super_admin_cap(reason: str) -> None:
         logger.error(f"Failed to alert super admin: {ex}")
 
 
+def check_80_percent_cap_warnings() -> None:
+    """
+    Early warning alert: When any quota cap reaches 80%, SMS the super admin once per day per cap.
+    Message format: 'CGMS: <Type> usage at 80% (<count>/<cap>)'
+    """
+    today = timezone.now().strftime('%Y-%m-%d')
+    super_admin_phone = getattr(settings, 'SUPER_ADMIN_PHONE', '9705689558')
+
+    # 1. OTP Daily Cap 80%
+    otp_daily_cap = int(getattr(settings, 'OTP_DAILY_CAP', 1000))
+    otp_daily_count = get_otp_daily_count()
+    if otp_daily_count >= int(otp_daily_cap * 0.8):
+        alert_key = f"cgms_cap_80_otp_daily_{today}"
+        if not cache.get(alert_key):
+            cache.set(alert_key, True, timeout=86400)
+            msg = f"CGMS: OTP daily usage at 80% ({otp_daily_count}/{otp_daily_cap})"
+            logger.warning(f"[Cap 80% Warning] {msg}")
+            try:
+                send_sparrow_sms(
+                    recipient=super_admin_phone,
+                    message_type='OTP_DAILY_80_WARNING',
+                    content=msg
+                )
+            except Exception as ex:
+                logger.error(f"Failed to alert super admin: {ex}")
+
+    # 2. OTP Hourly Cap 80%
+    otp_hourly_cap = int(getattr(settings, 'OTP_HOURLY_CAP', 200))
+    otp_hourly_count = get_otp_hourly_count()
+    if otp_hourly_count >= int(otp_hourly_cap * 0.8):
+        alert_key = f"cgms_cap_80_otp_hourly_{today}"
+        if not cache.get(alert_key):
+            cache.set(alert_key, True, timeout=86400)
+            msg = f"CGMS: OTP hourly usage at 80% ({otp_hourly_count}/{otp_hourly_cap})"
+            logger.warning(f"[Cap 80% Warning] {msg}")
+            try:
+                send_sparrow_sms(
+                    recipient=super_admin_phone,
+                    message_type='OTP_HOURLY_80_WARNING',
+                    content=msg
+                )
+            except Exception as ex:
+                logger.error(f"Failed to alert super admin: {ex}")
+
+    # 3. SMS Daily Cap 80%
+    sms_daily_cap = int(getattr(settings, 'SMS_DAILY_CAP', 2000))
+    sms_daily_count = get_daily_sms_count()
+    if sms_daily_count >= int(sms_daily_cap * 0.8):
+        alert_key = f"cgms_cap_80_sms_daily_{today}"
+        if not cache.get(alert_key):
+            cache.set(alert_key, True, timeout=86400)
+            msg = f"CGMS: SMS daily usage at 80% ({sms_daily_count}/{sms_daily_cap})"
+            logger.warning(f"[Cap 80% Warning] {msg}")
+            try:
+                send_sparrow_sms(
+                    recipient=super_admin_phone,
+                    message_type='SMS_DAILY_80_WARNING',
+                    content=msg
+                )
+            except Exception as ex:
+                logger.error(f"Failed to alert super admin: {ex}")
+
+
 def check_otp_caps():
     """
     Checks if OTP daily, hourly cap, or overall SMS daily cap has been exceeded.
     Returns (exceeded: bool, reason: str or None).
     Alerts super admin once per window when exceeded.
     """
+    check_80_percent_cap_warnings()
+
     sms_daily_cap = int(getattr(settings, 'SMS_DAILY_CAP', 2000))
     if get_daily_sms_count() >= sms_daily_cap:
         today = timezone.now().strftime('%Y-%m-%d')
@@ -188,14 +369,16 @@ def send_sparrow_sms(
       1. Direct OTP dispatch (citizen login & department phone confirmation)
       2. WhatsApp-failure SMS fallback
     
-    Parses JSON response and logs specific Sparrow error codes (1002, 1008, 1011, 1013).
-    Supports configurable offline mock for automated tests and development.
+    SMS_MODE settings:
+      - 'mock': No real HTTP calls made. Returns simulated response.
+      - 'test': Real carrier SMS ONLY to numbers in SMS_ALLOWLIST; everything else BLOCKED_BY_ALLOWLIST.
+      - 'live': Real carrier SMS to all valid Nepali mobile numbers, guarded by caps and rate limits.
     """
     if content is None:
         content = message_type
         message_type = 'GENERAL'
     logger.info(
-        f"[Sparrow SMS Dispatch] To: {recipient} | Type: {message_type} | "
+        f"[Sparrow SMS Dispatch] To: {mask_phone(recipient)} | Type: {message_type} | "
         f"Complaint: {getattr(complaint, 'token', 'N/A')} | Content: {content[:80]}..."
     )
 
@@ -206,23 +389,23 @@ def send_sparrow_sms(
         clean_recipient = normalize_sparrow_phone(recipient)
     except ValueError as e:
         err = f"Sparrow SMS Error (1011): No valid receiver ({str(e)})"
-        logger.error(f"[Sparrow SMS Phone Validation Failed] Recipient '{recipient}': {err}")
+        logger.error(f"[Sparrow SMS Phone Validation Failed] Recipient '{mask_phone(recipient)}': {err}")
         return {
             'success': False,
             'channel': 'SMS',
             'response_code': 1011,
             'error': err,
-            'mock': getattr(settings, 'SPARROW_SMS_USE_MOCK', True),
+            'mock': (get_effective_sms_mode() == 'mock'),
             'sms_parts': sms_parts,
         }
 
-    use_mock = getattr(settings, 'SPARROW_SMS_USE_MOCK', True)
-    token = getattr(settings, 'SPARROW_SMS_TOKEN', '').strip()
+    effective_mode = get_effective_sms_mode()
 
     # 2. Test Phone Rejection Guard:
-    # Any phone in TEST_PHONE_NUMBERS is strictly rejected by the real send path
-    if not use_mock and token and clean_recipient in TEST_PHONE_NUMBERS:
-        err = f"Safety Block: Real SMS cannot be dispatched to test phone {clean_recipient} (test number rejected)."
+    # Test phone numbers (TEST_PHONE_NUMBERS) are NEVER sent in any mode over the carrier network.
+    is_real_carrier_send = (effective_mode != 'mock') and not getattr(settings, 'SPARROW_SMS_USE_MOCK', True)
+    if is_real_carrier_send and clean_recipient in TEST_PHONE_NUMBERS:
+        err = f"Safety Block: Real SMS cannot be dispatched to test phone {mask_phone(clean_recipient)} (test number rejected)."
         logger.error(f"[Sparrow SMS Test Phone Blocked] {err}")
         return {
             'success': False,
@@ -235,22 +418,27 @@ def send_sparrow_sms(
             'sms_parts': sms_parts
         }
 
-    # 2b. Global Daily SMS Cap Check
+    # 3. Check 80% Early Warning Quotas
+    check_80_percent_cap_warnings()
+
+    # 4. Global Daily SMS Cap Check
     daily_cap = int(getattr(settings, 'SMS_DAILY_CAP', 2000))
     is_critical = (
         'OTP' in message_type or
+        'ALERT' in message_type or
+        'WARNING' in message_type or
         message_type in ['CITIZEN_LOGIN_OTP', 'DEPT_PHONE_CONFIRM', 'SUPER_ADMIN_ESCALATION_ALERT']
     )
     if is_daily_cap_exceeded() and not is_critical:
         logger.warning(
-            f"[Sparrow SMS Safety] DAILY_CAP_EXCEEDED: SMS to {clean_recipient} suppressed (daily cap: {daily_cap})."
+            f"[Sparrow SMS Safety] DAILY_CAP_EXCEEDED: SMS to {mask_phone(clean_recipient)} suppressed (daily cap: {daily_cap})."
         )
         today = timezone.now().strftime('%Y-%m-%d')
         alert_key = f"cgms_sms_cap_alerted_{today}"
         if not cache.get(alert_key):
             cache.set(alert_key, True, timeout=86400)
             super_admin_phone = getattr(settings, 'SUPER_ADMIN_PHONE', '9705689558')
-            logger.error(f"[SMS Daily Cap Alert] Alerting Super Admin {super_admin_phone} that daily SMS quota ({daily_cap}) has been reached!")
+            logger.error(f"[SMS Daily Cap Alert] Alerting Super Admin {mask_phone(super_admin_phone)} that daily SMS quota ({daily_cap}) has been reached!")
             try:
                 send_sparrow_sms(
                     recipient=super_admin_phone,
@@ -267,44 +455,49 @@ def send_sparrow_sms(
             'status': 'blocked',
             'reason': 'SMS_DAILY_CAP_EXCEEDED',
             'error': f"Global daily SMS cap ({daily_cap}) reached. Non-critical dispatch suppressed.",
-            'mock': getattr(settings, 'SPARROW_SMS_USE_MOCK', True),
+            'mock': (effective_mode == 'mock'),
             'sms_parts': sms_parts
         }
 
-    # 3. SMS Safety Check:
-    # When SMS_ALLOWLIST is configured, SMS dispatches go ONLY to allowlisted numbers.
-    raw_allowlist = getattr(settings, 'SMS_ALLOWLIST', [])
-    if isinstance(raw_allowlist, str):
-        raw_allowlist = [p.strip() for p in raw_allowlist.split(',') if p.strip()]
-    clean_allowlist = []
-    for item in raw_allowlist:
-        try:
-            clean_allowlist.append(normalize_sparrow_phone(item))
-        except ValueError:
-            pass
-
-    if clean_allowlist and clean_recipient not in clean_allowlist:
-        logger.warning(
-            f"[Sparrow SMS Safety] BLOCKED_BY_ALLOWLIST: Recipient {clean_recipient} is not in SMS_ALLOWLIST ({clean_allowlist}). Dispatch blocked."
-        )
+    # 5. TEST MODE Safety Allowlist Enforcement:
+    # "test": real SMS ONLY to numbers in SMS_ALLOWLIST; everything else is logged as BLOCKED_BY_ALLOWLIST.
+    # "test" with an empty SMS_ALLOWLIST blocks everything and logs why.
+    clean_allowlist = get_clean_allowlist()
+    if effective_mode == 'test' and not clean_allowlist:
+        err = "BLOCKED_BY_ALLOWLIST: SMS_MODE is 'test' but SMS_ALLOWLIST is empty. All SMS dispatches are blocked."
+        logger.warning(f"[Sparrow SMS Safety] {err}")
         return {
             'success': False,
             'channel': 'SMS',
             'response_code': 403,
             'status': 'blocked',
             'reason': 'BLOCKED_BY_ALLOWLIST',
-            'error': f"BLOCKED_BY_ALLOWLIST: SMS to {clean_recipient} blocked by allowlist safety check.",
-            'mock': getattr(settings, 'SPARROW_SMS_USE_MOCK', True),
+            'error': err,
+            'mock': (effective_mode == 'mock'),
             'sms_parts': sms_parts
         }
 
-    # 4. Configurable Mock Mode (offline testing / CI without burning credits)
+    if clean_allowlist and clean_recipient not in clean_allowlist:
+        err = f"BLOCKED_BY_ALLOWLIST: Recipient {mask_phone(clean_recipient)} is not in SMS_ALLOWLIST. Dispatch blocked."
+        logger.warning(f"[Sparrow SMS Safety] {err}")
+        return {
+            'success': False,
+            'channel': 'SMS',
+            'response_code': 403,
+            'status': 'blocked',
+            'reason': 'BLOCKED_BY_ALLOWLIST',
+            'error': err,
+            'mock': (effective_mode == 'mock'),
+            'sms_parts': sms_parts
+        }
+
+    # 6. MOCK MODE: Offline testing / CI without burning credits or hitting network
     is_otp_msg = ('OTP' in message_type or message_type in ['CITIZEN_LOGIN_OTP', 'DEPT_PHONE_CONFIRM'])
-    if use_mock or not token:
+    if effective_mode == 'mock':
         if getattr(settings, 'MOCK_SPARROW_SMS_SUCCESS', True):
             if not is_otp_msg:
                 increment_daily_sms_count(sms_parts)
-            logger.info(f"[Sparrow SMS Mock Success] Dispatched SMS to {clean_recipient} ({sms_parts} parts)")
+            logger.info(f"[Sparrow SMS Mock Success] Dispatched SMS to {mask_phone(clean_recipient)} ({sms_parts} parts)")
             return {
                 'success': True,
                 'status': 'SENT',
@@ -317,7 +510,7 @@ def send_sparrow_sms(
             }
         else:
             err = "Sparrow SMS Error (1013): Insufficient Credits (Simulated Mock Failure)"
-            logger.warning(f"[Sparrow SMS Mock Failure Simulated] Recipient {clean_recipient}: {err}")
+            logger.warning(f"[Sparrow SMS Mock Failure Simulated] Recipient {mask_phone(clean_recipient)}: {err}")
             return {
                 'success': False,
                 'channel': 'SMS',
@@ -327,7 +520,20 @@ def send_sparrow_sms(
                 'sms_parts': sms_parts
             }
 
-    # 4. Real HTTP POST to Sparrow SMS Gateway
+    # 7. Real HTTP POST to Sparrow SMS Gateway (for 'test' and 'live' modes)
+    token = getattr(settings, 'SPARROW_SMS_TOKEN', '').strip()
+    if not token:
+        err = "Sparrow SMS Error (1002): Invalid Token (Missing credentials in real send mode)"
+        logger.error(f"[Sparrow SMS Credentials Missing] {err}")
+        return {
+            'success': False,
+            'channel': 'SMS',
+            'response_code': 1002,
+            'status': 'failed',
+            'error': err,
+            'mock': False,
+            'sms_parts': sms_parts
+        }
     api_url = getattr(settings, 'SPARROW_SMS_API_URL', 'https://api.sparrowsms.com/v2/sms/')
     from_sender = getattr(settings, 'SPARROW_SMS_FROM', 'TheAlert').strip()
 

@@ -342,14 +342,63 @@ sudo systemctl enable --now gunicorn celery celerybeat nginx
 | `REDIS_URL` | `redis://127.0.0.1:6379/1` | Redis cache database index. |
 | `CELERY_BROKER_URL` | `redis://127.0.0.1:6379/0` | Redis task queue broker index. |
 | `TRUSTED_PROXIES` | `127.0.0.1` | IP addresses of trusted reverse proxies. |
-| `SPARROW_SMS_USE_MOCK` | `false` | **Set false for live SMS dispatch**. |
+| `SPARROW_SMS_USE_MOCK` | `false` | Legacy alias for `SMS_MODE=mock`. Kept for backward compatibility. |
+| `SMS_MODE` | `mock` \| `test` \| `live` | Primary SMS switch (`mock` for local dev/tests, `test` for allowlist only, `live` for all citizens). |
+| `SMS_ALLOWLIST` | `9867071401,9705689558` | Comma-separated numbers allowed in `test` mode (cleared in `live`). |
 | `SPARROW_SMS_TOKEN` | `[SPARROW_LIVE_TOKEN]` | Live API token issued by Sparrow SMS. |
-| `SPARROW_SMS_SENDER_ID`| `BHM-CGMS` | Government-approved alphanumeric Sender ID. |
-| `SMS_DAILY_CAP` | `2000` | Hard cap on total outgoing SMS per calendar day. |
-| `OTP_HOURLY_CAP` | `300` | Global throttle protecting against SMS flooding. |
+| `SPARROW_SMS_FROM` | `TheAlert` | Approved alphanumeric Sender ID. |
+| `OTP_HOURLY_CAP` | `200` | Hourly cap on OTP dispatches (default: 200). |
+| `OTP_DAILY_CAP` | `1000` | Daily cap on OTP dispatches (default: 1000). |
+| `SMS_DAILY_CAP` | `2000` | Hard cap on total outgoing SMS per calendar day (default: 2000). |
 | `WHATSAPP_USE_MOCK` | `false` | Set false when Meta WhatsApp API is live. |
 | `WHATSAPP_ACCESS_TOKEN`| `[META_SYSTEM_USER_TOKEN]`| Permanent System User Token from Meta Business Suite. |
 | `WHATSAPP_PHONE_NUMBER_ID`| `[PHONE_NUMBER_ID]` | Phone Number ID from WhatsApp Cloud API. |
+
+---
+
+### 6.1 Raising SMS Limits & Quota Management
+
+The CGMS SMS gateway operates with strict multi-tier rate limiting and quota caps to protect against denial-of-wallet, SMS toll fraud, and runaway loops:
+- **`OTP_HOURLY_CAP`** (default: `200`): Protects OTP endpoints during traffic bursts.
+- **`OTP_DAILY_CAP`** (default: `1000`): Maximum citizen login/verification OTPs permitted per day.
+- **`SMS_DAILY_CAP`** (default: `2000`): Maximum total billable SMS parts across all notifications per calendar day.
+
+#### Guidance on Credits per Complaint
+- **Credit Consumption Model**: Over a grievance's complete lifecycle, the system consumes an average of **5 Sparrow SMS credits**:
+  1. Citizen Login / Phone Verification OTP (1 part)
+  2. Grievance Submission Confirmation with Tracking Link (1 part)
+  3. Department Head Assignment & Urgent Alert (1-2 parts)
+  4. Status Updates / Official Action Progress (1 part)
+  5. Resolution / Closure Notification (1 part)
+- **Quota Sizing Formula**:
+  $$\text{Required Daily Credits} = (\text{Estimated Daily Grievances} \times 5) + \text{Login OTP Buffer}$$
+  *Example*: For 200 grievances/day, configure `SMS_DAILY_CAP=1500` or `2000` to leave headroom.
+- **Credit Depletion Alert**: The Super Admin dashboard alerts when Sparrow balance drops below 500 credits. Super administrators also receive an automated SMS alert when any quota cap reaches 80% (sent once per day per cap) and at 100%.
+
+#### Step-by-Step Commands to Raise Limits
+
+To raise quotas on the server (e.g. during an emergency or municipal campaign):
+
+1. **Edit the shared environment file**:
+```bash
+sudo nano /srv/cgms/shared/.env
+```
+Update or add the desired caps (for example, doubling the limits):
+```ini
+OTP_HOURLY_CAP=400
+OTP_DAILY_CAP=2000
+SMS_DAILY_CAP=4000
+```
+
+2. **Restart backend application services**:
+```bash
+sudo systemctl restart cgms-gunicorn cgms-celery-worker cgms-celery-beat
+```
+
+3. **Verify the new caps are active**:
+```bash
+curl -s http://127.0.0.1:8000/api/v1/config-status/ | jq '{sms_mode, otp_hourly_cap, otp_daily_cap, sms_daily_cap}'
+```
 
 ---
 
