@@ -1,7 +1,6 @@
 import React from 'react';
 import apiClient from '../api';
 import {
-  Landmark,
   ShieldCheck,
   Building2,
   FileDown,
@@ -10,6 +9,8 @@ import {
   Settings,
   BellRing
 } from 'lucide-react';
+import nepalEmblem from '../assets/nepal-emblem.svg';
+import municipalLogo from '../assets/budhanilkantha-logo.png';
 
 export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
   const isSuperAdmin = user.role === 'SUPER_ADMIN';
@@ -58,82 +59,126 @@ export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
   };
 
   return (
-    <header className="bg-[#14273E] text-white border-b border-[#2C3E50]">
-      {/* Top Banner */}
-      <div className="max-w-7xl mx-auto px-4 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-        {/* Brand */}
-        <div className="flex items-center space-x-3">
-          <div className="w-10 h-10 rounded bg-[#1E3A5F] border border-[#334E68] flex items-center justify-center shrink-0">
-            <Landmark className="w-6 h-6 text-slate-100" />
+    <header className="bg-[#14273E] text-white border-b border-[#2C3E50] shadow-md">
+      {/* Top Civic Strip */}
+      <div className="bg-[#0B1726] border-b border-[#1E3A5F]/60 text-xs text-[#94A3B8]">
+        <div className="max-w-7xl mx-auto px-4 py-1.5 flex items-center justify-between">
+          <div className="flex items-center space-x-2">
+            <span className="inline-block w-2 h-2 rounded-full bg-[#10B981] animate-pulse"></span>
+            <span className="font-medium tracking-wide">
+              नेपाल सरकार • बागमती प्रदेश • बूढानीलकण्ठ नगर कार्यपालिका (Staff & Administrative Portal)
+            </span>
           </div>
-          <div>
-            <div className="text-base font-serif-civic font-bold leading-tight">
-              Budhanilkantha Municipality
-            </div>
-            <div className="text-xs text-slate-400">
-              Citizen Grievance Management System (CGMS) Operations
-            </div>
+          <div className="text-[11px] text-slate-400 font-mono">
+            Portal v1.0.0 • Secure Gateway
           </div>
         </div>
+      </div>
 
-        {/* User Info & Actions */}
-        <div className="flex items-center space-x-3">
-          <div className="flex items-center space-x-2 bg-[#0F1D2F] px-3 py-1.5 rounded border border-[#233549] text-xs">
-            {isSuperAdmin ? (
-              <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
-            ) : (
-              <Building2 className="w-4 h-4 text-blue-400 shrink-0" />
-            )}
-            <div>
-              <div className="font-semibold text-slate-200">{user.first_name} {user.last_name}</div>
-              <div className="text-[10px] text-slate-400 uppercase tracking-wider font-mono">
-                {isSuperAdmin ? 'Super Administrator' : user.department?.name || 'Department Head'}
+      {/* Main Header: Two Logos on Two Sides, Title Centered in Middle */}
+      <div className="max-w-7xl mx-auto px-4 py-3 sm:py-4">
+        <div className="flex items-center justify-between gap-3 md:gap-6">
+          {/* Left Logo: Government of Nepal Emblem */}
+          <div className="flex items-center justify-start shrink-0 w-16 sm:w-20 md:w-28">
+            <img
+              src={nepalEmblem}
+              alt="नेपाल सरकार निशान छाप (Government of Nepal Emblem)"
+              className="h-12 sm:h-14 md:h-16 w-auto object-contain drop-shadow hover:scale-105 transition-transform"
+            />
+          </div>
+
+          {/* Center: Justified & Centered Municipality & Operations Title */}
+          <div className="flex-1 text-center px-1 sm:px-4">
+            <div className="text-[11px] sm:text-xs md:text-sm font-semibold tracking-wider text-red-300 uppercase">
+              नगर कार्यपालिकाको कार्यालय • काठमाडौं, नेपाल
+            </div>
+            <h1 className="text-lg sm:text-2xl md:text-3xl font-serif-civic font-bold text-white tracking-tight leading-tight mt-0.5">
+              Budhanilkantha Municipality
+            </h1>
+            <div className="text-xs sm:text-sm font-medium text-amber-300/90 mt-0.5">
+              बूढानीलकण्ठ नगरपालिका • नागरिक गुनासो व्यवस्थापन प्रणाली (CGMS)
+            </div>
+            <div className="hidden sm:inline-block text-[11px] text-slate-300 bg-[#0F1D2F]/90 px-3 py-0.5 rounded-full border border-[#233549] mt-1">
+              Municipal Operations & Administrative Control Panel
+            </div>
+          </div>
+
+          {/* Right Logo: Budhanilkantha Municipality Logo */}
+          <div className="flex items-center justify-end shrink-0 w-16 sm:w-20 md:w-28">
+            <img
+              src={municipalLogo}
+              alt="बूढानीलकण्ठ नगरपालिका लोगो (Budhanilkantha Municipality Logo)"
+              className="h-12 sm:h-14 md:h-16 w-auto object-contain drop-shadow hover:scale-105 transition-transform"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Staff Actions & Profile Bar */}
+      <div className="bg-[#0F1D2F] border-t border-[#1E3A5F]">
+        <div className="max-w-7xl mx-auto px-4 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          {/* User Info */}
+          <div className="flex items-center space-x-2.5">
+            <div className="flex items-center space-x-2 bg-[#14273E] px-3 py-1.5 rounded border border-[#233549] text-xs">
+              {isSuperAdmin ? (
+                <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
+              ) : (
+                <Building2 className="w-4 h-4 text-blue-400 shrink-0" />
+              )}
+              <div>
+                <div className="font-semibold text-slate-200">{user.first_name} {user.last_name}</div>
+                <div className="text-[10px] text-slate-400 uppercase tracking-wider font-mono">
+                  {isSuperAdmin ? 'Super Administrator' : user.department?.name || 'Department Head'}
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Export Dropdown / Buttons (Super Admin) */}
-          {isSuperAdmin && (
-            <div className="flex items-center space-x-1.5">
-              <button
-                onClick={handleExportPDF}
-                title="Download Municipal PDF Audit Report"
-                className="flex items-center space-x-1 px-2.5 py-1.5 bg-[#1E3A5F] hover:bg-[#2A4D7A] text-white text-xs font-medium rounded transition-colors"
-              >
-                <FileDown className="w-3.5 h-3.5 text-red-300" />
-                <span>PDF</span>
-              </button>
-              <button
-                onClick={handleExportExcel}
-                title="Download Municipal Excel Workbook"
-                className="flex items-center space-x-1 px-2.5 py-1.5 bg-[#1E3A5F] hover:bg-[#2A4D7A] text-white text-xs font-medium rounded transition-colors"
-              >
-                <FileDown className="w-3.5 h-3.5 text-emerald-300" />
-                <span>Excel</span>
-              </button>
-            </div>
-          )}
+          {/* Action Buttons (Reports & Sign Out) */}
+          <div className="flex items-center space-x-2">
+            {isSuperAdmin && (
+              <div className="flex items-center space-x-1.5">
+                <button
+                  onClick={handleExportPDF}
+                  title="Download Municipal PDF Audit Report"
+                  className="flex items-center space-x-1 px-2.5 py-1.5 bg-[#1E3A5F] hover:bg-[#2A4D7A] text-white text-xs font-medium rounded transition-colors border border-[#334E68]"
+                >
+                  <FileDown className="w-3.5 h-3.5 text-red-300" />
+                  <span>PDF</span>
+                </button>
+                <button
+                  onClick={handleExportExcel}
+                  title="Download Municipal Excel Workbook"
+                  className="flex items-center space-x-1 px-2.5 py-1.5 bg-[#1E3A5F] hover:bg-[#2A4D7A] text-white text-xs font-medium rounded transition-colors border border-[#334E68]"
+                >
+                  <FileDown className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>Excel</span>
+                </button>
+              </div>
+            )}
 
-          <button
-            onClick={onLogout}
-            title="Sign Out"
-            className="p-2 text-slate-400 hover:text-red-400 transition-colors bg-[#0F1D2F] rounded border border-[#233549]"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+            <button
+              onClick={onLogout}
+              title="Sign Out"
+              className="flex items-center space-x-1.5 px-3 py-1.5 text-xs text-slate-300 hover:text-red-400 transition-colors bg-[#14273E] rounded border border-[#233549]"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Sign Out</span>
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Navigation Sub-bar */}
       <div className="bg-[#0D1A2A] border-t border-[#1C2C3E]">
-        <div className="max-w-7xl mx-auto px-4 flex space-x-1 overflow-x-auto py-1">
+        <div className="max-w-7xl mx-auto px-4 flex space-x-1 overflow-x-auto py-1.5">
           {isSuperAdmin ? (
             <>
               <button
                 onClick={() => setActiveTab('complaints')}
                 className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   activeTab === 'complaints'
-                    ? 'bg-[#1E3A5F] text-white font-semibold'
+                    ? 'bg-[#1E3A5F] text-white font-semibold shadow-sm border border-[#3B82F6]/40'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -143,7 +188,7 @@ export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
                 onClick={() => setActiveTab('departments')}
                 className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   activeTab === 'departments'
-                    ? 'bg-[#1E3A5F] text-white font-semibold'
+                    ? 'bg-[#1E3A5F] text-white font-semibold shadow-sm border border-[#3B82F6]/40'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -153,7 +198,7 @@ export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
                 onClick={() => setActiveTab('categories')}
                 className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   activeTab === 'categories'
-                    ? 'bg-[#1E3A5F] text-white font-semibold'
+                    ? 'bg-[#1E3A5F] text-white font-semibold shadow-sm border border-[#3B82F6]/40'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -163,7 +208,7 @@ export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
                 onClick={() => setActiveTab('notifications')}
                 className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   activeTab === 'notifications'
-                    ? 'bg-[#1E3A5F] text-white font-semibold'
+                    ? 'bg-[#1E3A5F] text-white font-semibold shadow-sm border border-[#3B82F6]/40'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -173,7 +218,7 @@ export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
                 onClick={() => setActiveTab('audit_logs')}
                 className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   activeTab === 'audit_logs'
-                    ? 'bg-[#1E3A5F] text-white font-semibold'
+                    ? 'bg-[#1E3A5F] text-white font-semibold shadow-sm border border-[#3B82F6]/40'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -183,7 +228,7 @@ export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
                 onClick={() => setActiveTab('partner_keys')}
                 className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                   activeTab === 'partner_keys'
-                    ? 'bg-[#1E3A5F] text-white font-semibold'
+                    ? 'bg-[#1E3A5F] text-white font-semibold shadow-sm border border-[#3B82F6]/40'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
@@ -194,7 +239,7 @@ export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
                   onClick={() => setActiveTab('unmatched')}
                   className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap ${
                     activeTab === 'unmatched'
-                      ? 'bg-[#1E3A5F] text-white font-semibold'
+                      ? 'bg-[#1E3A5F] text-white font-semibold shadow-sm border border-[#3B82F6]/40'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -208,7 +253,7 @@ export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
                 onClick={() => setActiveTab('dept_complaints')}
                 className={`px-3 py-1.5 text-xs font-medium rounded transition-colors ${
                   activeTab === 'dept_complaints'
-                    ? 'bg-[#1E3A5F] text-white font-semibold'
+                    ? 'bg-[#1E3A5F] text-white font-semibold shadow-sm border border-[#3B82F6]/40'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
