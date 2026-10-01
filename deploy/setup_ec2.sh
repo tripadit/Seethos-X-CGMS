@@ -29,11 +29,99 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 TARGET_DIR="/var/www/cgms"
+APP_BASE="/srv/cgms"
+REPO_DIR="${APP_BASE}/repo"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_DIR="$(dirname "$SCRIPT_DIR")"
 
-# 1. Determine Host Domain or Elastic IP
-HOST_ARG="${1:-}"
+# 1. Parse Arguments: --repo <ssh-url> and [HOST_DOMAIN_OR_ELASTIC_IP]
+REPO_URL=""
+HOST_ARG=""
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --repo)
+            REPO_URL="${2:-}"
+            shift 2
+            ;;
+        --repo=*)
+            REPO_URL="${1#*=}"
+            shift
+            ;;
+        -*)
+            echo -e "${RED}[-] Error: Unknown option $1${NC}" >&2
+            exit 1
+            ;;
+        *)
+            if [ -z "$HOST_ARG" ]; then
+                HOST_ARG="$1"
+            fi
+            shift
+            ;;
+    esac
+done
+
+# If private repo URL provided: generate deploy key, prompt user, and clone to /srv/cgms/repo
+if [ -n "$REPO_URL" ]; then
+    echo -e "${BLUE}[*] Private GitHub repository specified: ${REPO_URL}${NC}"
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -y >/dev/null 2>&1 || true
+    apt-get install -y openssh-client git curl >/dev/null 2>&1 || true
+
+    SSH_KEY_DIR="/root/.ssh"
+    SSH_KEY_FILE="${SSH_KEY_DIR}/id_ed25519"
+    mkdir -p "${SSH_KEY_DIR}"
+    chmod 700 "${SSH_KEY_DIR}"
+
+    if [ ! -f "$SSH_KEY_FILE" ]; then
+        echo -e "${YELLOW}[*] Generating read-only ed25519 deploy key for GitHub...${NC}"
+        ssh-keygen -t ed25519 -C "cgms-ec2-deploy-key" -f "$SSH_KEY_FILE" -N ""
+    fi
+
+    # Configure SSH client config
+    cat << 'EOF' > "${SSH_KEY_DIR}/config"
+Host github.com
+    HostName github.com
+    User git
+    IdentityFile /root/.ssh/id_ed25519
+    StrictHostKeyChecking accept-new
+EOF
+    chmod 600 "${SSH_KEY_DIR}/config"
+    chmod 600 "${SSH_KEY_FILE}"
+    chmod 644 "${SSH_KEY_FILE}.pub"
+
+    echo ""
+    echo -e "${YELLOW}================================================================================${NC}"
+    echo -e "${YELLOW}  ACTION REQUIRED: ADD GITHUB DEPLOY KEY TO YOUR PRIVATE REPOSITORY${NC}"
+    echo -e "${YELLOW}================================================================================${NC}"
+    echo -e "1. Go to your private GitHub repository:"
+    echo -e "   Settings -> Deploy keys -> Add deploy key"
+    echo -e "2. Title: ${GREEN}CGMS Production EC2 Deploy Key${NC}"
+    echo -e "3. Key (read-only):"
+    echo ""
+    cat "${SSH_KEY_FILE}.pub"
+    echo ""
+    echo -e "${YELLOW}================================================================================${NC}"
+    read -r -p "Press [Enter] once you have added the deploy key to GitHub..."
+    echo ""
+
+    echo -e "${BLUE}[*] Testing SSH connection to GitHub...${NC}"
+    ssh -Tv -o StrictHostKeyChecking=accept-new git@github.com 2>&1 | grep -i "successfully authenticated" || true
+
+    mkdir -p "${APP_BASE}"
+    if [ -d "${REPO_DIR}/.git" ]; then
+        echo -e "${GREEN}[+] Repository already cloned at ${REPO_DIR}. Fetching latest tags...${NC}"
+        cd "${REPO_DIR}"
+        git fetch --all --tags --prune
+    else
+        echo -e "${BLUE}[*] Cloning private repository into ${REPO_DIR}...${NC}"
+        git clone "${REPO_URL}" "${REPO_DIR}"
+    fi
+
+    SOURCE_DIR="${REPO_DIR}"
+fi
+
+# Determine Host Domain or Elastic IP
 if [ -z "$HOST_ARG" ]; then
     DETECTED_IP="$(curl -s --connect-timeout 5 https://api.ipify.org || true)"
     if [ -n "$DETECTED_IP" ]; then
@@ -106,6 +194,21 @@ mkdir -p /var/www/letsencrypt
 chown -R cgms:cgms "${TARGET_DIR}" /var/log/cgms /var/run/celery /var/run/gunicorn /var/backups/cgms
 chmod 755 "${TARGET_DIR}" /var/www/letsencrypt
 chmod 750 /var/log/cgms /var/run/celery /var/run/gunicorn /var/backups/cgms
+
+# Configure cgms user deploy key access and /srv/cgms/current symlink
+if [ -f "/root/.ssh/id_ed25519" ]; then
+    mkdir -p /home/cgms/.ssh
+    cp /root/.ssh/id_ed25519 /home/cgms/.ssh/id_ed25519
+    cp /root/.ssh/id_ed25519.pub /home/cgms/.ssh/id_ed25519.pub
+    cp /root/.ssh/config /home/cgms/.ssh/config
+    chown -R cgms:cgms /home/cgms/.ssh
+    chmod 700 /home/cgms/.ssh
+    chmod 600 /home/cgms/.ssh/*
+fi
+
+mkdir -p "${APP_BASE}"
+ln -sfn "${TARGET_DIR}" "${APP_BASE}/current"
+chown -R cgms:cgms "${APP_BASE}"
 
 # 4. Sync Codebase to /var/www/cgms if running from another location
 if [ "$SOURCE_DIR" != "$TARGET_DIR" ]; then

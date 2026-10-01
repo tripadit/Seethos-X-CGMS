@@ -139,7 +139,7 @@ DEPARTMENTS_DATA = [
         'designation_en': 'Officer 7th Level',
         'username': 'dept-disaster',
         'phone': '9843138273',
-        'email': 'budhanilkanthamun@gmail.com',
+        'email': None,
     },
     {
         'id': 11,
@@ -178,7 +178,7 @@ DEPARTMENTS_DATA = [
         'designation_en': 'Officer 6th Level',
         'username': 'dept-public-land',
         'phone': '9865070370',
-        'email': 'budhanilkanthamun@gmail.com',
+        'email': None,
     },
     {
         'id': 14,
@@ -269,7 +269,7 @@ DEPARTMENTS_DATA = [
         'designation_en': 'Assistant 5th Level',
         'username': 'dept-cooperatives',
         'phone': '9846002918',
-        'email': 'budhanilkanthamun@gmail.com',
+        'email': None,
     },
 ]
 
@@ -572,6 +572,8 @@ class Command(BaseCommand):
             existing_dept = Department.objects.filter(code=d['code']).first()
             old_name = existing_dept.head_name if existing_dept else ''
             old_phone = existing_dept.head_phone if existing_dept else ''
+            old_desig = existing_dept.designation if existing_dept else ''
+            old_email = existing_dept.email if existing_dept else None
 
             dept_obj, dept_created = Department.objects.update_or_create(
                 code=d['code'],
@@ -590,11 +592,13 @@ class Command(BaseCommand):
             )
             created_departments[d['code']] = dept_obj
 
-            # Record contact history ONLY if newly created or if contact person/phone actually changed
+            # Record contact history if newly created or if contact person, phone, designation, or email changed
             has_changed = (
                 dept_created
                 or (old_name and old_name != d['head_name'])
                 or (old_phone and old_phone != d['phone'])
+                or (old_desig and old_desig != d['designation'])
+                or (old_email != d.get('email'))
             )
             if has_changed:
                 DepartmentContactHistory.objects.create(
@@ -603,7 +607,7 @@ class Command(BaseCommand):
                     new_name=d['head_name'],
                     old_phone=old_phone or d['phone'],
                     new_phone=d['phone'],
-                    reason="Corrected seed data from municipality staff page",
+                    reason="Corrected designation from municipality staff page",
                     confirmation_code='SEED',
                     status=DepartmentContactHistory.Status.CONFIRMED,
                     confirmed_at=timezone.now()

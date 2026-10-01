@@ -42,22 +42,30 @@ The repository includes a turnkey automated script `deploy/setup_ec2.sh` that in
 ### Step 1: Launch EC2 Instance & Connect
 Launch an Ubuntu 24.04 LTS instance on AWS EC2, assign an Elastic IP, and connect via SSH:
 ```bash
+# Connect to instance
 ssh -i your-key.pem ubuntu@YOUR_ELASTIC_IP
 ```
 
-### Step 2: Clone Repository
+### Step 2: Transfer & Run Automated Setup with Private GitHub Repo
+Because the repository is private, copy `deploy/setup_ec2.sh` from your local machine to the server:
 ```bash
-sudo git clone https://github.com/your-org/CGMS.git /var/www/cgms
-cd /var/www/cgms
+# From your local machine:
+scp -i your-key.pem deploy/setup_ec2.sh ubuntu@YOUR_ELASTIC_IP:~/
 ```
 
-### Step 3: Run the Automated Setup Script
-Provide your Elastic IP (or domain name) as the argument:
+Then on the EC2 server, execute `setup_ec2.sh` with the `--repo` SSH URL and your host IP or domain:
 ```bash
-sudo bash deploy/setup_ec2.sh YOUR_ELASTIC_IP
+# On the EC2 server:
+sudo bash setup_ec2.sh --repo git@github.com:YOUR_ORG/YOUR_REPO.git YOUR_ELASTIC_IP
 ```
-*Example for Elastic IP:* `sudo bash deploy/setup_ec2.sh 13.235.45.67`  
-*Example for Domain:* `sudo bash deploy/setup_ec2.sh cgms.budhanilkantha.gov.np`
+*Example for Elastic IP:* `sudo bash setup_ec2.sh --repo git@github.com:myorg/cgms.git 13.235.45.67`  
+*Example for Domain:* `sudo bash setup_ec2.sh --repo git@github.com:myorg/cgms.git cgms.budhanilkantha.gov.np`
+
+### How the Automated Private Repo Flow Works:
+1. **Generates Read-Only Deploy Key**: The script generates an `ed25519` SSH deploy key (`/root/.ssh/id_ed25519.pub`) on the server.
+2. **Prompts for GitHub Key Addition**: The script displays the public key in your terminal and prompts you to add it in your private GitHub repo (**Settings -> Deploy keys -> Add deploy key**).
+3. **Waits for Confirmation**: Once you add the key in GitHub and press **Enter**, it tests SSH access and clones your private repository directly into `/srv/cgms/repo`.
+4. **Symlinks & Deploys**: Creates `/srv/cgms/current` and `/var/www/cgms`, and runs the full deployment pipeline. Releases and tag updates via `deploy.sh <tag>` will automatically fetch tags from `/srv/cgms/repo`.
 
 The script will automatically:
 1. Update apt packages and install Python 3, PostgreSQL, PostGIS, Redis, Nginx, Certbot, Node.js 20, GDAL, UFW, Fail2ban.
