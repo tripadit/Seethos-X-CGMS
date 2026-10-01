@@ -317,6 +317,7 @@ STAFF_PORTAL_URL = os.environ.get('STAFF_PORTAL_URL') or os.environ.get('STAFF_P
 STAFF_PORTAL_BASE_URL = STAFF_PORTAL_URL
 SUPER_ADMIN_PHONE = os.environ.get('SUPER_ADMIN_PHONE', '9705689558')
 SMS_ALLOWLIST = [p.strip() for p in os.environ.get('SMS_ALLOWLIST', '').split(',') if p.strip()]
+ALLOW_LOCAL_URLS = os.environ.get('ALLOW_LOCAL_URLS', 'false').lower() in ('1', 'true', 'yes')
 
 # Operator and Service Identification (Seethos Inc. operates the service for Budhanilkantha Municipality)
 WHATSAPP_OPERATOR_NAME = os.environ.get('WHATSAPP_OPERATOR_NAME', 'CGMS by Seethos Inc.')

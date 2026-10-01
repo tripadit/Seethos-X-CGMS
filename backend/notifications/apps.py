@@ -55,7 +55,7 @@ def production_safety_check(app_configs, force=False, **kwargs):
             )
         )
 
-    if getattr(settings, 'DEBUG', True) is False:
+    if getattr(settings, 'DEBUG', True) is False and not getattr(settings, 'ALLOW_LOCAL_URLS', False):
         # Check production URLs (accepts domain names and Elastic IPs, strictly rejects localhost/127.0.0.1)
         public_tracking = getattr(settings, 'PUBLIC_TRACKING_BASE_URL', '').strip()
         staff_portal = getattr(settings, 'STAFF_PORTAL_URL', '').strip()
@@ -69,7 +69,7 @@ def production_safety_check(app_configs, force=False, **kwargs):
             errors.append(
                 Error(
                     f"Production safety check failed (DEBUG=False). Refusing to start with invalid URLs: {'; '.join(url_errors)}",
-                    hint="Set valid non-localhost production URLs (domains or Elastic IP addresses) for PUBLIC_TRACKING_BASE_URL and STAFF_PORTAL_URL in .env.",
+                    hint="Set valid non-localhost production URLs (domains or Elastic IP addresses) for PUBLIC_TRACKING_BASE_URL and STAFF_PORTAL_URL in .env, or set ALLOW_LOCAL_URLS=true for local testing.",
                     id="notifications.E002"
                 )
             )

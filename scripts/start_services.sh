@@ -9,7 +9,7 @@ brew services start redis 2>/dev/null || redis-server --daemonize yes 2>/dev/nul
 
 echo "Starting Django API Server on http://localhost:8000..."
 cd "$PROJECT_ROOT/backend"
-nohup ../.venv/bin/python manage.py runserver 0.0.0.0:8000 </dev/null > "$PROJECT_ROOT/logs_django.log" 2>&1 &
+nohup ../.venv/bin/python manage.py runserver 0.0.0.0:8000 --insecure </dev/null > "$PROJECT_ROOT/logs_django.log" 2>&1 &
 echo $! > "$PROJECT_ROOT/.pid_django"
 disown || true
 
@@ -25,13 +25,13 @@ disown || true
 
 echo "Starting Citizen Portal on http://localhost:5173..."
 cd "$PROJECT_ROOT/citizen-portal"
-nohup npm run dev </dev/null > "$PROJECT_ROOT/logs_citizen_portal.log" 2>&1 &
+nohup npx vite --host 0.0.0.0 --port 5173 </dev/null > "$PROJECT_ROOT/logs_citizen_portal.log" 2>&1 &
 echo $! > "$PROJECT_ROOT/.pid_citizen"
 disown || true
 
 echo "Starting Staff Dashboard on http://localhost:5174..."
 cd "$PROJECT_ROOT/staff-dashboard"
-nohup npm run dev </dev/null > "$PROJECT_ROOT/logs_staff_dashboard.log" 2>&1 &
+nohup npx vite --host 0.0.0.0 --port 5174 </dev/null > "$PROJECT_ROOT/logs_staff_dashboard.log" 2>&1 &
 echo $! > "$PROJECT_ROOT/.pid_staff"
 disown || true
 
