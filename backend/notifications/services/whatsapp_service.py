@@ -25,6 +25,16 @@ def normalize_phone_number(phone: str) -> str:
     return digits
 
 
+def mask_phone(phone: str) -> str:
+    """Masks a phone number, preserving only the last 2 digits."""
+    if not phone:
+        return ''
+    s = str(phone).strip()
+    if len(s) <= 2:
+        return '**'
+    return '*' * (len(s) - 2) + s[-2:]
+
+
 def get_meta_template_definitions() -> List[Dict[str, Any]]:
     """
     Returns official Meta WhatsApp Template definitions for CGMS.
@@ -390,7 +400,7 @@ def send_whatsapp_freeform_message(
     if use_mock or not access_token or not phone_number_id:
         if getattr(settings, 'MOCK_WHATSAPP_SUCCESS', True):
             mock_wamid = f"wamid.mock.freeform.{uuid.uuid4().hex[:16]}"
-            logger.info(f"[WhatsApp Freeform Mock Success] Sent to {recipient} (ID: {mock_wamid})")
+            logger.info(f"[WhatsApp Freeform Mock Success] Sent to {mask_phone(recipient)} (ID: {mock_wamid})")
             return {
                 'success': True,
                 'channel': 'WHATSAPP',
@@ -477,7 +487,7 @@ def send_whatsapp_message(
        Failure results directly trigger SMS fallback in Celery task.
     """
     logger.info(
-        f"[WhatsApp Dispatch] To: {recipient} | Type: {message_type} | "
+        f"[WhatsApp Dispatch] To: {mask_phone(recipient)} | Type: {message_type} | "
         f"Complaint: {getattr(complaint, 'token', 'N/A')} | Lang: {language or 'auto'} | Content: {content[:80]}..."
     )
 
@@ -489,7 +499,7 @@ def send_whatsapp_message(
     if use_mock or not access_token or not phone_number_id:
         if getattr(settings, 'MOCK_WHATSAPP_SUCCESS', True):
             mock_wamid = f"wamid.mock.{uuid.uuid4().hex[:16]}"
-            logger.info(f"[WhatsApp Mock Success] Dispatched message to {recipient} (ID: {mock_wamid})")
+            logger.info(f"[WhatsApp Mock Success] Dispatched message to {mask_phone(recipient)} (ID: {mock_wamid})")
             return {
                 'success': True,
                 'channel': 'WHATSAPP',
@@ -499,7 +509,7 @@ def send_whatsapp_message(
             }
         else:
             err = "WhatsApp API Gateway Error: Recipient unavailable / sandbox connection failed."
-            logger.warning(f"[WhatsApp Mock Failure Simulated] Failed sending to {recipient}: {err}")
+            logger.warning(f"[WhatsApp Mock Failure Simulated] Failed sending to {mask_phone(recipient)}: {err}")
             return {
                 'success': False,
                 'channel': 'WHATSAPP',
@@ -532,7 +542,7 @@ def send_whatsapp_message(
             if resp.status_code in [200, 201]:
                 data = resp.json()
                 msg_id = data.get('messages', [{}])[0].get('id', 'N/A')
-                logger.info(f"[WhatsApp Cloud API Sent] ID: {msg_id} to {recipient_digits}")
+                logger.info(f"[WhatsApp Cloud API Sent] ID: {msg_id} to {mask_phone(recipient_digits)}")
                 return {
                     'success': True,
                     'channel': 'WHATSAPP',
@@ -603,7 +613,7 @@ def send_whatsapp_message(
             backoff_delay = 2 ** (attempt - 1)  # 1s, 2s, 4s...
             time.sleep(backoff_delay)
 
-    logger.error(f"[WhatsApp Cloud API Delivery Failed] Recipient {recipient}: {last_error}")
+    logger.error(f"[WhatsApp Cloud API Delivery Failed] Recipient {mask_phone(recipient)}: {last_error}")
     return {
         'success': False,
         'channel': 'WHATSAPP',

@@ -2,13 +2,13 @@
 # ==============================================================================
 # Budhanilkantha Municipality CGMS - SMS Mode Management & Go-Live Switch
 # Usage:
-#   sudo deploy/sms_mode.sh test|live|status
+#   sudo /srv/cgms/current/deploy/sms_mode.sh test|live|status
 # ==============================================================================
 set -euo pipefail
 
 ACTION="${1:-}"
 if [ -z "$ACTION" ] || [[ ! "$ACTION" =~ ^(test|live|status)$ ]]; then
-    echo "Usage: $0 {test|live|status}" >&2
+    echo "Usage: sudo /srv/cgms/current/deploy/sms_mode.sh {test|live|status}" >&2
     exit 1
 fi
 

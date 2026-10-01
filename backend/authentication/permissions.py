@@ -9,6 +9,8 @@ class IsSuperAdminUser(permissions.BasePermission):
             request.user.is_super_admin()
         )
 
+IsSuperAdmin = IsSuperAdminUser
+
 
 class IsDepartmentHeadUser(permissions.BasePermission):
     """Allows access only to Department Head users."""

@@ -562,7 +562,7 @@ def send_sparrow_sms(
             if resp.status_code == 200 and response_code == 200:
                 if not is_otp_msg:
                     increment_daily_sms_count(sms_parts)
-                logger.info(f"[Sparrow SMS Sent] Queued to {clean_recipient}: {data.get('response', 'Success')}")
+                logger.info(f"[Sparrow SMS Sent] Queued to {mask_phone(clean_recipient)}: {data.get('response', 'Success')}")
                 return {
                     'success': True,
                     'status': 'SENT',
@@ -579,7 +579,7 @@ def send_sparrow_sms(
             if response_code in [1002, 1008, 1011, 1013]:
                 err_detail = SPARROW_ERROR_MESSAGES.get(response_code, data.get('response', 'Gateway rejected request'))
                 last_error = f"Sparrow SMS Error ({response_code}): {err_detail}"
-                logger.error(f"[Sparrow SMS Permanent Error] Recipient {clean_recipient}: {last_error}")
+                logger.error(f"[Sparrow SMS Permanent Error] Recipient {mask_phone(clean_recipient)}: {last_error}")
                 # Do NOT retry permanent errors
                 break
 
@@ -606,7 +606,7 @@ def send_sparrow_sms(
             backoff_delay = 2 ** (attempt - 1)
             time.sleep(backoff_delay)
 
-    logger.error(f"[Sparrow SMS Delivery Failed] Recipient {clean_recipient}: {last_error}")
+    logger.error(f"[Sparrow SMS Delivery Failed] Recipient {mask_phone(clean_recipient)}: {last_error}")
     return {
         'success': False,
         'channel': 'SMS',
@@ -616,23 +616,34 @@ def send_sparrow_sms(
     }
 
 
-def check_sparrow_sms_credit() -> Dict[str, Any]:
+SPARROW_CREDIT_CACHE_KEY = 'cgms_sparrow_credit_balance_cache'
+SPARROW_CREDIT_CACHE_TIMEOUT = 300  # 5 minutes in seconds
+
+
+def check_sparrow_sms_credit(force_refresh: bool = False) -> Dict[str, Any]:
     """
     Checks credit balance via Sparrow SMS API:
     GET https://api.sparrowsms.com/v2/credit/?token=<token>
     Response: {"credits_available": 450, "response_code": 200}
+    Cached in Redis for 5 minutes (300s) so the dashboard never calls Sparrow on every page load.
     """
     use_mock = getattr(settings, 'SPARROW_SMS_USE_MOCK', True)
     token = getattr(settings, 'SPARROW_SMS_TOKEN', '').strip()
 
     if use_mock or not token:
         return {
+            'credits': None,
             'credits_available': None,
             'response_code': 200,
             'mock': True,
             'display_text': 'Mock mode',
             'error': None
         }
+
+    if not force_refresh:
+        cached = cache.get(SPARROW_CREDIT_CACHE_KEY)
+        if cached is not None:
+            return cached
 
     credit_url = getattr(settings, 'SPARROW_SMS_CREDIT_URL', 'https://api.sparrowsms.com/v2/credit/')
     try:
@@ -644,15 +655,20 @@ def check_sparrow_sms_credit() -> Dict[str, Any]:
 
         code = data.get('response_code', resp.status_code)
         if resp.status_code == 200 and code == 200:
-            return {
-                'credits_available': data.get('credits_available', 0),
+            credits = data.get('credits_available', 0)
+            res = {
+                'credits': credits,
+                'credits_available': credits,
                 'response_code': 200,
                 'mock': False,
                 'error': None
             }
+            cache.set(SPARROW_CREDIT_CACHE_KEY, res, timeout=SPARROW_CREDIT_CACHE_TIMEOUT)
+            return res
         else:
             err_desc = SPARROW_ERROR_MESSAGES.get(code, data.get('response', 'Failed to fetch credit balance'))
             return {
+                'credits': 0,
                 'credits_available': 0,
                 'response_code': code,
                 'mock': False,
@@ -660,6 +676,7 @@ def check_sparrow_sms_credit() -> Dict[str, Any]:
             }
     except requests.exceptions.RequestException as e:
         return {
+            'credits': 0,
             'credits_available': 0,
             'response_code': 503,
             'mock': False,

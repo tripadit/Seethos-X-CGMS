@@ -5,7 +5,7 @@ from django.utils import timezone
 from django.db.models import Q
 from .models import NotificationLog
 from .services.whatsapp_service import send_whatsapp_message
-from .services.sms_email_service import send_sparrow_sms, send_sms_fallback, calculate_sms_parts
+from .services.sms_email_service import send_sparrow_sms, send_sms_fallback, calculate_sms_parts, mask_phone
 
 logger = logging.getLogger(__name__)
 
@@ -79,7 +79,7 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
                 fallback_used=False,
                 sms_parts=sms_parts_count
             )
-            logger.info(f"[SMS Dispatched] Log #{log.id} via Sparrow SMS to {recipient} (parts: {sms_parts_count})")
+            logger.info(f"[SMS Dispatched] Log #{log.id} via Sparrow SMS to {mask_phone(recipient)} (parts: {sms_parts_count})")
             return {'status': 'SENT', 'channel': 'SMS', 'log_id': log.id, 'sms_parts': sms_parts_count}
         else:
             log_status = NotificationLog.Status.FAILED
@@ -96,7 +96,7 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
                 sms_parts=sms_parts_count,
                 error_message=sms_result.get('error', 'Sparrow SMS delivery failed')
             )
-            logger.error(f"[SMS Failed] Log #{log.id} for {recipient}: {sms_result.get('error')}")
+            logger.error(f"[SMS Failed] Log #{log.id} for {mask_phone(recipient)}: {sms_result.get('error')}")
             return {
                 'status': log_status,
                 'channel': 'SMS',
@@ -110,7 +110,7 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
     # If recipient is a citizen who did not consent to WhatsApp, route to SMS only
     if complaint and complaint.citizen:
         if not getattr(complaint.citizen, 'whatsapp_consent', True):
-            logger.info(f"[Consent Enforcement] Citizen {recipient} did not consent to WhatsApp. Routing via SMS only.")
+            logger.info(f"[Consent Enforcement] Citizen {mask_phone(recipient)} did not consent to WhatsApp. Routing via SMS only.")
             sms_parts_count = calculate_sms_parts(content)
             sms_result = send_sparrow_sms(
                 recipient=recipient,
@@ -151,7 +151,7 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
         ).first()
 
         if window and window.is_window_active():
-            logger.info(f"[24-Hour Rule] Active session window for {recipient}. Sending free-form WhatsApp message.")
+            logger.info(f"[24-Hour Rule] Active session window for {mask_phone(recipient)}. Sending free-form WhatsApp message.")
             wa_result = send_whatsapp_freeform_message(recipient=recipient, content=content)
             if wa_result['success']:
                 msg_id = wa_result.get('message_id')
@@ -167,7 +167,7 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
                 )
                 return {'status': 'SENT', 'channel': 'WHATSAPP', 'log_id': log.id, 'message_id': msg_id}
         else:
-            logger.info(f"[24-Hour Rule] Recipient {recipient} outside 24h WhatsApp session window. Dispatched via SMS per Meta policy.")
+            logger.info(f"[24-Hour Rule] Recipient {mask_phone(recipient)} outside 24h WhatsApp session window. Dispatched via SMS per Meta policy.")
             sms_parts_count = calculate_sms_parts(content)
             sms_result = send_sparrow_sms(
                 recipient=recipient,
@@ -241,11 +241,11 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
             complaint.save(update_fields=['department_notification_wamid'])
             logger.info(f"[Outbound WAMID Stored] Complaint {complaint.token} linked to wamid: {msg_id}")
 
-        logger.info(f"[Notification Dispatched] Log #{log.id} via WhatsApp to {recipient} (WAMID: {msg_id})")
+        logger.info(f"[Notification Dispatched] Log #{log.id} via WhatsApp to {mask_phone(recipient)} (WAMID: {msg_id})")
         return {'status': 'SENT', 'channel': 'WHATSAPP', 'log_id': log.id, 'message_id': msg_id}
 
     # Step 3: WhatsApp failed -> Attempt Sparrow SMS Fallback
-    logger.warning(f"[WhatsApp Failed] Triggering Sparrow SMS fallback for {recipient}. Reason: {wa_result.get('error')}")
+    logger.warning(f"[WhatsApp Failed] Triggering Sparrow SMS fallback for {mask_phone(recipient)}. Reason: {wa_result.get('error')}")
     sms_parts_count = calculate_sms_parts(content)
     sms_result = send_sparrow_sms(
         recipient=recipient,
@@ -267,7 +267,7 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
             sms_parts=sms_parts_count,
             error_message=f"WhatsApp failed ({wa_result.get('error')}). Recovered via Sparrow SMS fallback."
         )
-        logger.info(f"[Fallback Notification Dispatched] Log #{log.id} via Sparrow SMS to {recipient} (parts: {sms_parts_count})")
+        logger.info(f"[Fallback Notification Dispatched] Log #{log.id} via Sparrow SMS to {mask_phone(recipient)} (parts: {sms_parts_count})")
         return {'status': 'FALLBACK_SENT', 'channel': 'SMS', 'log_id': log.id, 'sms_parts': sms_parts_count}
     else:
         # Both channels failed - record full details and Sparrow response code
@@ -284,7 +284,7 @@ def send_notification_task(recipient: str, message_type: str, content: str, comp
             sms_parts=sms_parts_count,
             error_message=err_msg
         )
-        logger.error(f"[Notification All Channels Failed] Log #{log.id} for {recipient}: {err_msg}")
+        logger.error(f"[Notification All Channels Failed] Log #{log.id} for {mask_phone(recipient)}: {err_msg}")
         return {
             'status': 'FAILED',
             'channel': 'SMS',

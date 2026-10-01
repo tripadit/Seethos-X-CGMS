@@ -843,6 +843,8 @@ class WhatsAppIntegrationTests(TestCase):
 @override_settings(SMS_ALLOWLIST=[])
 class SparrowSMSIntegrationTests(TestCase):
     def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
         self.client = APIClient()
 
         # Seed Ward
@@ -2171,6 +2173,20 @@ class SMSModeAndProductionSwitchTests(TestCase):
     def setUp(self):
         from django.core.cache import cache
         cache.clear()
+        self.client = APIClient()
+        self.super_admin = User.objects.create_user(
+            username='admin_test_sec',
+            password='AdminPassword123!',
+            role=User.Role.SUPER_ADMIN,
+            is_staff=True,
+            is_superuser=True
+        )
+        self.dept_head = User.objects.create_user(
+            username='dept_test_sec',
+            password='DeptPassword123!',
+            role=User.Role.DEPT_HEAD,
+            is_staff=True
+        )
 
     # 1. mock mode: no HTTP call ever
     @override_settings(SMS_MODE='mock', SPARROW_SMS_USE_MOCK=True, SPARROW_SMS_TOKEN='test_token', SPARROW_SMS_FROM='TheAlert')
@@ -2434,6 +2450,94 @@ class SMSModeAndProductionSwitchTests(TestCase):
             check_80_percent_cap_warnings()
             self.assertEqual(mock_send.call_count, 1, "80% alert must fire only ONCE per day per cap")
 
+    # 8. Anonymous request to /config-status/ returns ONLY the 4 fields
+    def test_08_anonymous_config_status_returns_only_four_fields(self):
+        self.client.logout()
+        resp = self.client.get('/api/v1/config-status/')
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        expected_keys = {'sms_mock', 'debug', 'db_name', 'sms_mode'}
+        self.assertEqual(set(data.keys()), expected_keys)
+        self.assertIsInstance(data['sms_mock'], bool)
+        self.assertIsInstance(data['debug'], bool)
+        self.assertIsInstance(data['db_name'], str)
+        self.assertIsInstance(data['sms_mode'], str)
 
+        # Confirm operational metrics, caps, credits, allowlist_count are completely removed
+        forbidden_keys = [
+            'otp_hourly_cap', 'otp_daily_cap', 'sms_daily_cap',
+            'otp_hourly_count', 'otp_daily_count', 'sms_daily_count',
+            'sparrow_credits', 'credits_available', 'allowlist_count',
+            'estimated_complaints_remaining', 'avg_credits_per_complaint',
+            'sms_daily_cap_exceeded'
+        ]
+        for key in forbidden_keys:
+            self.assertNotIn(key, data, f"Public endpoint /config-status/ must NOT include '{key}'")
 
+    # 9. /sms/usage/ returns 401 anonymous, 403 for a department head, 200 for the super admin
+    def test_09_sms_usage_endpoint_rbac(self):
+        url = '/api/v1/notifications/sms/usage/'
 
+        # a) Anonymous request -> 401 Unauthorized
+        self.client.logout()
+        res_anon = self.client.get(url)
+        self.assertEqual(res_anon.status_code, 401)
+
+        # b) Department head request -> 403 Forbidden
+        self.client.force_authenticate(user=self.dept_head)
+        res_dept = self.client.get(url)
+        self.assertEqual(res_dept.status_code, 403)
+
+        # c) Super Admin request -> 200 OK with expected usage and quota metrics
+        self.client.force_authenticate(user=self.super_admin)
+        res_admin = self.client.get(url)
+        self.assertEqual(res_admin.status_code, 200)
+        data = res_admin.json()
+        required_keys = {
+            'sms_mode', 'allowlist_count',
+            'otp_hourly_count', 'otp_hourly_cap',
+            'otp_daily_count', 'otp_daily_cap',
+            'sms_daily_count', 'sms_daily_cap',
+            'sms_daily_cap_exceeded', 'sparrow_credits',
+            'avg_credits_per_complaint', 'estimated_complaints_remaining'
+        }
+        for k in required_keys:
+            self.assertIn(k, data, f"Required key '{k}' missing from /sms/usage/ response")
+
+    # 10. Sparrow credit API is called at most once per 5 minutes (cached)
+    @override_settings(
+        SPARROW_SMS_USE_MOCK=False,
+        SPARROW_SMS_TOKEN='live_test_token',
+        SPARROW_SMS_CREDIT_URL='https://api.sparrowsms.com/v2/credit/'
+    )
+    @patch('requests.get')
+    def test_10_sparrow_credit_api_cached_for_five_minutes(self, mock_get):
+        from django.core.cache import cache
+        from notifications.services.sms_email_service import SPARROW_CREDIT_CACHE_KEY
+
+        cache.delete(SPARROW_CREDIT_CACHE_KEY)
+
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.json.return_value = {
+            'response_code': 200,
+            'credits_available': 450
+        }
+        mock_get.return_value = mock_resp
+
+        # First call fetches from API and caches
+        credit_1 = check_sparrow_sms_credit()
+        self.assertEqual(credit_1['credits'], 450)
+        self.assertEqual(mock_get.call_count, 1)
+
+        # Second call immediately after retrieves from cache without invoking requests.get
+        credit_2 = check_sparrow_sms_credit()
+        self.assertEqual(credit_2['credits'], 450)
+        self.assertEqual(mock_get.call_count, 1, "Credit API must be called at most once per 5 minutes")
+
+        # Third call via super admin /sms/usage/ endpoint also uses the cached value
+        self.client.force_authenticate(user=self.super_admin)
+        res_usage = self.client.get('/api/v1/notifications/sms/usage/')
+        self.assertEqual(res_usage.status_code, 200)
+        self.assertEqual(res_usage.json()['sparrow_credits'], 450)
+        self.assertEqual(mock_get.call_count, 1, "Dashboard /sms/usage/ endpoint must use cached credit lookup")

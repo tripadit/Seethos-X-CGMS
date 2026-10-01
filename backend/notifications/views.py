@@ -476,6 +476,54 @@ class SparrowSMSCreditView(views.APIView):
         return Response(credit_data, status=status.HTTP_200_OK)
 
 
+class SMSUsageView(views.APIView):
+    """
+    Super Admin endpoint to inspect real-time SMS runtime mode, quotas,
+    OTP/SMS usage metrics, and Sparrow credit balance.
+    Protected by IsSuperAdminUser permission.
+    """
+    permission_classes = [IsSuperAdminUser]
+
+    @extend_schema(
+        tags=['Notifications'],
+        description="Inspect SMS gateway mode, allowlist count, usage counters, quotas, and credit estimates.",
+        responses={
+            200: OpenApiResponse(description="Detailed SMS runtime metrics and quotas.")
+        }
+    )
+    def get(self, request):
+        from notifications.services.sms_email_service import (
+            is_daily_cap_exceeded,
+            get_daily_sms_count,
+            get_otp_hourly_count,
+            get_otp_daily_count,
+            get_effective_sms_mode,
+            get_sms_allowlist_count,
+            check_sparrow_sms_credit,
+            get_avg_credits_per_complaint_7d,
+            get_estimated_complaints_remaining,
+        )
+        sms_mode = get_effective_sms_mode()
+        allowlist_count = get_sms_allowlist_count()
+        credit_info = check_sparrow_sms_credit()
+        credit_balance = credit_info.get('credits')
+
+        return Response({
+            "sms_mode": sms_mode,
+            "allowlist_count": allowlist_count,
+            "otp_hourly_count": get_otp_hourly_count(),
+            "otp_hourly_cap": int(getattr(settings, 'OTP_HOURLY_CAP', 200)),
+            "otp_daily_count": get_otp_daily_count(),
+            "otp_daily_cap": int(getattr(settings, 'OTP_DAILY_CAP', 1000)),
+            "sms_daily_count": get_daily_sms_count(),
+            "sms_daily_cap": int(getattr(settings, 'SMS_DAILY_CAP', 2000)),
+            "sms_daily_cap_exceeded": is_daily_cap_exceeded(),
+            "sparrow_credits": credit_balance,
+            "avg_credits_per_complaint": get_avg_credits_per_complaint_7d(),
+            "estimated_complaints_remaining": get_estimated_complaints_remaining(credit_balance),
+        }, status=status.HTTP_200_OK)
+
+
 class UnmatchedRepliesListView(generics.ListAPIView):
     """
     Super Admin endpoint to list unmatched WhatsApp replies from department heads.

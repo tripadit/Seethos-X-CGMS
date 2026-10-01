@@ -28,23 +28,16 @@ class ConfigStatusView(views.APIView):
 
     @extend_schema(tags=['Masterdata'])
     def get(self, request):
-        from notifications.services.sms_email_service import is_daily_cap_exceeded, get_daily_sms_count
         cached = cache.get('cgms_cache_public_config')
         if cached is None:
             cached = {
                 'wards_are_placeholder': getattr(settings, 'WARDS_ARE_PLACEHOLDER', True),
                 'system_name': 'Budhanilkantha Municipality CGMS',
                 'whatsapp_enabled': getattr(settings, 'WHATSAPP_ENABLED', False),
-                'sparrow_sms_use_mock': getattr(settings, 'SPARROW_SMS_USE_MOCK', True),
-                'sms_daily_cap': getattr(settings, 'SMS_DAILY_CAP', 2000),
             }
             cache.set('cgms_cache_public_config', cached, timeout=86400)
 
-        # Merge dynamic runtime state with cached config
-        result = dict(cached)
-        result['sms_daily_cap_exceeded'] = is_daily_cap_exceeded()
-        result['sms_daily_count'] = get_daily_sms_count()
-        return Response(result)
+        return Response(cached)
 
 class WardListView(generics.ListAPIView):
     """Lists all municipal wards with boundary polygons."""

@@ -396,9 +396,39 @@ sudo systemctl restart cgms-gunicorn cgms-celery-worker cgms-celery-beat
 ```
 
 3. **Verify the new caps are active**:
+Quotas and sensitive usage metrics are protected under the Super Admin endpoint `GET /api/v1/notifications/sms/usage/` (the public `/api/v1/config-status/` returns only `{sms_mock, debug, db_name, sms_mode}`):
 ```bash
-curl -s http://127.0.0.1:8000/api/v1/config-status/ | jq '{sms_mode, otp_hourly_cap, otp_daily_cap, sms_daily_cap}'
+curl -s -H "Authorization: Bearer <SUPER_ADMIN_JWT_TOKEN>" \
+  http://127.0.0.1:8000/api/v1/notifications/sms/usage/ | jq '{sms_mode, otp_hourly_cap, otp_daily_cap, sms_daily_cap}'
 ```
+
+---
+
+### 6.2 SMS Mode Management & Production Go-Live Switch
+
+CGMS provides a dedicated operational script to switch between SMS modes, update allowlists, log audit trails, restart background workers, and verify the runtime switch:
+
+#### Server Commands (Full Paths)
+
+1. **Smoke Test (Allowlist Only)**:
+   Switches mode to `test` and restricts SMS dispatches strictly to allowlisted municipal testing devices:
+   ```bash
+   sudo /srv/cgms/current/deploy/sms_mode.sh test
+   ```
+
+2. **Production Go-Live (All Citizens)**:
+   Switches mode to `live`, clears allowlist restrictions, and enables outward SMS dispatches to all valid Nepali mobile numbers:
+   ```bash
+   sudo /srv/cgms/current/deploy/sms_mode.sh live
+   # Shortcut:
+   sudo /srv/cgms/current/golive.sh
+   ```
+
+3. **Check Runtime Status**:
+   Inspects the current active mode and allowlisted numbers count without modifying files:
+   ```bash
+   sudo /srv/cgms/current/deploy/sms_mode.sh status
+   ```
 
 ---
 
