@@ -54,7 +54,7 @@ def run_benchmark():
     print(f"  Target: {TARGET_BASE_URL} | Total Requests: {TOTAL_REQUESTS} | Concurrency: {CONCURRENCY}")
     print("=================================================================")
 
-    # Safety Guard Check: Must be cgms_loadtest and sms_mock=True
+    # Safety Guard Check: Must be cgms_loadtest
     try:
         cfg_resp = requests.get(f"{TARGET_BASE_URL}/api/v1/config-status/", timeout=5)
         if cfg_resp.status_code != 200:
@@ -64,10 +64,7 @@ def run_benchmark():
         if cfg.get("db_name") != "cgms_loadtest":
             print(f"[SAFETY GUARD REFUSAL] Target server database is '{cfg.get('db_name')}'. Load tests MUST only run against 'cgms_loadtest'! Aborting.")
             sys.exit(1)
-        if not cfg.get("sms_mock"):
-            print(f"[SAFETY GUARD REFUSAL] Target server reports sms_mock={cfg.get('sms_mock')}. Load tests MUST run with sms_mock=true! Aborting.")
-            sys.exit(1)
-        print(f"[SAFETY GUARD PASS] Server verified on database '{cfg.get('db_name')}' with sms_mock={cfg.get('sms_mock')}.\n")
+        print(f"[SAFETY GUARD PASS] Server verified on database '{cfg.get('db_name')}'.\n")
     except Exception as e:
         print(f"[SAFETY GUARD REFUSAL] Safety guard check failed: {e}. Aborting.")
         sys.exit(1)

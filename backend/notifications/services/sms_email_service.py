@@ -68,40 +68,24 @@ def mask_phone(phone: str) -> str:
 
 def get_effective_sms_mode() -> str:
     """
-    Resolves the active SMS_MODE with strict production-safety rules:
-    - 'mock': no real SMS at all (default for local dev and tests).
+    Resolves the active SMS_MODE:
     - 'test': real SMS ONLY to numbers in SMS_ALLOWLIST; everything else is blocked.
     - 'live': real SMS to any valid Nepali mobile number, protected by rate limits and caps.
 
     Rules:
-    - If SPARROW_SMS_USE_MOCK is explicitly True, it acts as an alias forcing 'mock'.
+    - Only 'test' and 'live' are valid. Defaults to 'test'.
     - DEBUG=True can never use 'live' (falls back to 'test' and logs a warning).
-    - If not configured, defaults to 'mock'.
     """
-    sparrow_mock = getattr(settings, 'SPARROW_SMS_USE_MOCK', None)
-    mode = getattr(settings, 'SMS_MODE', None)
-    raw_allowlist = getattr(settings, 'SMS_ALLOWLIST', None)
+    mode = getattr(settings, 'SMS_MODE', 'test')
+    if mode not in ('test', 'live'):
+        mode = 'test'
 
-    if sparrow_mock is False:
-        if mode in ('test', 'live'):
-            effective = mode
-        elif raw_allowlist:
-            effective = 'test'
-        else:
-            effective = 'live'
-    elif mode in ('mock', 'test', 'live'):
-        effective = mode
-    elif sparrow_mock is True:
-        effective = 'mock'
-    else:
-        effective = 'mock'
-
-    if getattr(settings, 'DEBUG', False) and effective == 'live':
+    if getattr(settings, 'DEBUG', False) and mode == 'live':
         logger.warning(
             "[SMS_MODE Safety] DEBUG=True can never use 'live' SMS_MODE. Falling back to 'test' mode."
         )
         return 'test'
-    return effective
+    return mode
 
 
 def get_clean_allowlist() -> list:
@@ -370,7 +354,6 @@ def send_sparrow_sms(
       2. WhatsApp-failure SMS fallback
     
     SMS_MODE settings:
-      - 'mock': No real HTTP calls made. Returns simulated response.
       - 'test': Real carrier SMS ONLY to numbers in SMS_ALLOWLIST; everything else BLOCKED_BY_ALLOWLIST.
       - 'live': Real carrier SMS to all valid Nepali mobile numbers, guarded by caps and rate limits.
     """
@@ -395,7 +378,6 @@ def send_sparrow_sms(
             'channel': 'SMS',
             'response_code': 1011,
             'error': err,
-            'mock': (get_effective_sms_mode() == 'mock'),
             'sms_parts': sms_parts,
         }
 
@@ -403,9 +385,8 @@ def send_sparrow_sms(
 
     # 2. Test Phone Rejection Guard:
     # Test phone numbers (TEST_PHONE_NUMBERS) are NEVER sent in any mode over the carrier network.
-    is_real_carrier_send = (effective_mode != 'mock') and not getattr(settings, 'SPARROW_SMS_USE_MOCK', True)
-    if is_real_carrier_send and clean_recipient in TEST_PHONE_NUMBERS:
-        err = f"Safety Block: Real SMS cannot be dispatched to test phone {mask_phone(clean_recipient)} (test number rejected)."
+    if clean_recipient in TEST_PHONE_NUMBERS:
+        err = f"Safety Block: SMS cannot be dispatched to test phone {mask_phone(clean_recipient)} (test number rejected)."
         logger.error(f"[Sparrow SMS Test Phone Blocked] {err}")
         return {
             'success': False,
@@ -414,7 +395,6 @@ def send_sparrow_sms(
             'status': 'blocked',
             'reason': 'TEST_PHONE_NUMBER_REJECTED',
             'error': err,
-            'mock': False,
             'sms_parts': sms_parts
         }
 
@@ -455,7 +435,6 @@ def send_sparrow_sms(
             'status': 'blocked',
             'reason': 'SMS_DAILY_CAP_EXCEEDED',
             'error': f"Global daily SMS cap ({daily_cap}) reached. Non-critical dispatch suppressed.",
-            'mock': (effective_mode == 'mock'),
             'sms_parts': sms_parts
         }
 
@@ -473,11 +452,10 @@ def send_sparrow_sms(
             'status': 'blocked',
             'reason': 'BLOCKED_BY_ALLOWLIST',
             'error': err,
-            'mock': (effective_mode == 'mock'),
             'sms_parts': sms_parts
         }
 
-    if clean_allowlist and clean_recipient not in clean_allowlist:
+    if effective_mode == 'test' and clean_recipient not in clean_allowlist:
         err = f"BLOCKED_BY_ALLOWLIST: Recipient {mask_phone(clean_recipient)} is not in SMS_ALLOWLIST. Dispatch blocked."
         logger.warning(f"[Sparrow SMS Safety] {err}")
         return {
@@ -487,43 +465,14 @@ def send_sparrow_sms(
             'status': 'blocked',
             'reason': 'BLOCKED_BY_ALLOWLIST',
             'error': err,
-            'mock': (effective_mode == 'mock'),
             'sms_parts': sms_parts
         }
 
-    # 6. MOCK MODE: Offline testing / CI without burning credits or hitting network
+    # 6. HTTP POST to Sparrow SMS Gateway
     is_otp_msg = ('OTP' in message_type or message_type in ['CITIZEN_LOGIN_OTP', 'DEPT_PHONE_CONFIRM'])
-    if effective_mode == 'mock':
-        if getattr(settings, 'MOCK_SPARROW_SMS_SUCCESS', True):
-            if not is_otp_msg:
-                increment_daily_sms_count(sms_parts)
-            logger.info(f"[Sparrow SMS Mock Success] Dispatched SMS to {mask_phone(clean_recipient)} ({sms_parts} parts)")
-            return {
-                'success': True,
-                'status': 'SENT',
-                'channel': 'SMS',
-                'response_code': 200,
-                'count': 1,
-                'mock': True,
-                'error': None,
-                'sms_parts': sms_parts
-            }
-        else:
-            err = "Sparrow SMS Error (1013): Insufficient Credits (Simulated Mock Failure)"
-            logger.warning(f"[Sparrow SMS Mock Failure Simulated] Recipient {mask_phone(clean_recipient)}: {err}")
-            return {
-                'success': False,
-                'channel': 'SMS',
-                'response_code': 1013,
-                'mock': True,
-                'error': err,
-                'sms_parts': sms_parts
-            }
-
-    # 7. Real HTTP POST to Sparrow SMS Gateway (for 'test' and 'live' modes)
     token = getattr(settings, 'SPARROW_SMS_TOKEN', '').strip()
     if not token:
-        err = "Sparrow SMS Error (1002): Invalid Token (Missing credentials in real send mode)"
+        err = "Sparrow SMS Error (1002): Invalid Token (Missing credentials in send mode)"
         logger.error(f"[Sparrow SMS Credentials Missing] {err}")
         return {
             'success': False,
@@ -531,7 +480,6 @@ def send_sparrow_sms(
             'response_code': 1002,
             'status': 'failed',
             'error': err,
-            'mock': False,
             'sms_parts': sms_parts
         }
     api_url = getattr(settings, 'SPARROW_SMS_API_URL', 'https://api.sparrowsms.com/v2/sms/')
@@ -569,7 +517,6 @@ def send_sparrow_sms(
                     'channel': 'SMS',
                     'response_code': 200,
                     'count': data.get('count', 1),
-                    'mock': False,
                     'error': None,
                     'sms_parts': sms_parts,
                     'response_data': data
@@ -611,7 +558,6 @@ def send_sparrow_sms(
         'success': False,
         'channel': 'SMS',
         'response_code': last_response_code or 500,
-        'mock': False,
         'error': last_error or "Unknown Sparrow SMS Error"
     }
 
@@ -627,17 +573,13 @@ def check_sparrow_sms_credit(force_refresh: bool = False) -> Dict[str, Any]:
     Response: {"credits_available": 450, "response_code": 200}
     Cached in Redis for 5 minutes (300s) so the dashboard never calls Sparrow on every page load.
     """
-    use_mock = getattr(settings, 'SPARROW_SMS_USE_MOCK', True)
     token = getattr(settings, 'SPARROW_SMS_TOKEN', '').strip()
-
-    if use_mock or not token:
+    if not token:
         return {
-            'credits': None,
-            'credits_available': None,
-            'response_code': 200,
-            'mock': True,
-            'display_text': 'Mock mode',
-            'error': None
+            'credits': 0,
+            'credits_available': 0,
+            'response_code': 1002,
+            'error': 'Missing SPARROW_SMS_TOKEN'
         }
 
     if not force_refresh:
@@ -660,7 +602,6 @@ def check_sparrow_sms_credit(force_refresh: bool = False) -> Dict[str, Any]:
                 'credits': credits,
                 'credits_available': credits,
                 'response_code': 200,
-                'mock': False,
                 'error': None
             }
             cache.set(SPARROW_CREDIT_CACHE_KEY, res, timeout=SPARROW_CREDIT_CACHE_TIMEOUT)
@@ -671,7 +612,6 @@ def check_sparrow_sms_credit(force_refresh: bool = False) -> Dict[str, Any]:
                 'credits': 0,
                 'credits_available': 0,
                 'response_code': code,
-                'mock': False,
                 'error': f"Sparrow SMS Credit Error ({code}): {err_desc}"
             }
     except requests.exceptions.RequestException as e:
@@ -679,7 +619,6 @@ def check_sparrow_sms_credit(force_refresh: bool = False) -> Dict[str, Any]:
             'credits': 0,
             'credits_available': 0,
             'response_code': 503,
-            'mock': False,
             'error': f"Sparrow SMS Credit Connection Error: {str(e)}"
         }
 

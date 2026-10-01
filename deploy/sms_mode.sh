@@ -97,12 +97,7 @@ print(len(items))
 
 CURRENT_MODE="$(get_env_var "SMS_MODE" "$ENV_FILE")"
 if [ -z "$CURRENT_MODE" ]; then
-    SPARROW_MOCK="$(get_env_var "SPARROW_SMS_USE_MOCK" "$ENV_FILE")"
-    if [ "$SPARROW_MOCK" = "false" ] || [ "$SPARROW_MOCK" = "False" ]; then
-        CURRENT_MODE="live"
-    else
-        CURRENT_MODE="mock"
-    fi
+    CURRENT_MODE="test"
 fi
 
 CURRENT_ALLOWLIST="$(get_env_var "SMS_ALLOWLIST" "$ENV_FILE")"
@@ -131,16 +126,14 @@ NEW_MODE="$ACTION"
 echo "Applying SMS Mode change: ${OLD_MODE} -> ${NEW_MODE}..."
 
 if [ "$ACTION" = "test" ]; then
-    # Test mode: set SMS_MODE=test, SMS_ALLOWLIST=9867071401,9705689558, SPARROW_SMS_USE_MOCK=false
+    # Test mode: set SMS_MODE=test, SMS_ALLOWLIST=9867071401
     update_env_var "SMS_MODE" "test" "$ENV_FILE"
-    update_env_var "SMS_ALLOWLIST" "9867071401,9705689558" "$ENV_FILE"
-    update_env_var "SPARROW_SMS_USE_MOCK" "false" "$ENV_FILE"
-    NEW_ALLOWLIST_COUNT=2
+    update_env_var "SMS_ALLOWLIST" "9867071401" "$ENV_FILE"
+    NEW_ALLOWLIST_COUNT=1
 elif [ "$ACTION" = "live" ]; then
-    # Live mode: set SMS_MODE=live, clear SMS_ALLOWLIST, SPARROW_SMS_USE_MOCK=false
+    # Live mode: set SMS_MODE=live, clear SMS_ALLOWLIST
     update_env_var "SMS_MODE" "live" "$ENV_FILE"
     update_env_var "SMS_ALLOWLIST" "" "$ENV_FILE"
-    update_env_var "SPARROW_SMS_USE_MOCK" "false" "$ENV_FILE"
     NEW_ALLOWLIST_COUNT=0
 fi
 

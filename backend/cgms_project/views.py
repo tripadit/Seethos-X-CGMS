@@ -13,14 +13,13 @@ from django.core.cache import cache
 def config_status_view(request):
     """
     Returns non-sensitive runtime configuration status.
-    Reduced public endpoint returning only: sms_mock, debug, db_name, and sms_mode.
+    Reduced public endpoint returning only: debug, db_name, and sms_mode.
     """
     from notifications.services.sms_email_service import get_effective_sms_mode
     db_name = settings.DATABASES['default']['NAME']
     sms_mode = get_effective_sms_mode()
 
     return Response({
-        "sms_mock": bool(getattr(settings, 'SPARROW_SMS_USE_MOCK', True)),
         "debug": bool(getattr(settings, 'DEBUG', False)),
         "db_name": str(db_name),
         "sms_mode": sms_mode,

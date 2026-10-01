@@ -29,7 +29,7 @@ Configure the following variables in `backend/.env`. In production (`DEBUG=False
 | `WHATSAPP_DEFAULT_TEMPLATE` | Set to `production` when custom templates are approved. Set to `hello_world` in Meta sandbox. | `production` |
 | `SPARROW_SMS_TOKEN` | Sparrow SMS API Token for OTP and WhatsApp failover. | `v2_...` |
 | `SPARROW_SMS_FROM` | Sparrow SMS approved sender identity. | `CGMS` / `TheAlert` |
-| `SPARROW_SMS_USE_MOCK` | Set to `false` for live SMS dispatches. | `false` |
+| `SMS_MODE` | Set to `live` for municipal production delivery (or `test` for allowlist validation). | `live` / `test` |
 | `PUBLIC_TRACKING_BASE_URL` | Citizen public tracking link base domain. | `https://cgms.budhanilkantha.gov.np` |
 
 ---
@@ -178,5 +178,5 @@ Before switching `WHATSAPP_USE_MOCK=false` in production:
 4. [ ] **Webhook Setup:** Set Callback URL to `https://<YOUR_DOMAIN>/api/v1/notifications/whatsapp/webhook/` and subscribe to `messages`.
 5. [ ] **Submit Templates:** Run `python manage.py submit_whatsapp_templates` and confirm all 8 templates show `APPROVED` via `python manage.py check_whatsapp_templates`.
 6. [ ] **Verify Payment Method:** Add a valid credit card or line of credit in Meta Business Manager for utility template fees.
-7. [ ] **Switch Settings:** In `backend/.env`, set `WHATSAPP_USE_MOCK=false`, `SPARROW_SMS_USE_MOCK=false`, `DEBUG=False`.
+7. [ ] **Switch Settings:** In `backend/.env`, set `WHATSAPP_USE_MOCK=false`, `SMS_MODE=live`, `DEBUG=False`.
 8. [ ] **Restart Daemons:** Restart Gunicorn, Celery Worker, and Celery Beat.

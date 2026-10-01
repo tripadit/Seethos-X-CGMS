@@ -9,7 +9,6 @@ To strictly protect real municipal records and production databases (`cgms_db`) 
 2. **Hard Runtime Guard:**
    Before executing a single virtual user iteration, every load test script queries `GET /api/v1/config-status/` and verifies:
    - `db_name == "cgms_loadtest"`
-   - `sms_mock == true`
    If the target server is connected to any other database (such as `cgms_db`), the scripts **strictly refuse to run and exit with code 1**.
 3. **Dedicated Test Accounts:**
    - Department Head: `loadtest-dept-infra` (Password: `LoadTestPass2026!`)
@@ -32,23 +31,16 @@ This script:
 
 ---
 
-## Running Gunicorn for Load Testing
+## Running the Server for Load Testing
 
-Start Gunicorn pointing to `cgms_loadtest` with high concurrency rate limits:
+Start Gunicorn or runserver using the dedicated loadtest settings module (`cgms_project.settings_loadtest`). This module enforces the `cgms_loadtest` database, configures high rate limits, and installs the in-memory fake Sparrow SMS client so zero carrier calls or SMS charges occur:
 ```bash
-export DB_NAME=cgms_loadtest
-export SPARROW_SMS_USE_MOCK=true
-export REST_ANON_THROTTLE_RATE=50000/minute
-export REST_USER_THROTTLE_RATE=50000/minute
-export TRACKING_THROTTLE_RATE=50000/minute
-export OTP_REQUEST_RATE_LIMIT=50000/h
-export OTP_IP_RATE_LIMIT=50000/h
-export OTP_VERIFY_RATE_LIMIT=50000/15m
-export OTP_DAILY_CAP=50000
-export OTP_HOURLY_CAP=50000
-export SMS_DAILY_CAP=50000
-
+export DJANGO_SETTINGS_MODULE=cgms_project.settings_loadtest
 gunicorn -c deploy/gunicorn.conf.py cgms_project.wsgi:application
+```
+Or with `manage.py runserver`:
+```bash
+python manage.py runserver 0.0.0.0:8000 --settings=cgms_project.settings_loadtest
 ```
 
 ---

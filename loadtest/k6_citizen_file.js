@@ -33,10 +33,7 @@ export function setup() {
   if (cfg.db_name !== 'cgms_loadtest') {
     throw new Error(`[SAFETY GUARD REFUSAL] Target database is '${cfg.db_name}'. Load tests MUST run against 'cgms_loadtest' only!`);
   }
-  if (!cfg.sms_mock) {
-    throw new Error(`[SAFETY GUARD REFUSAL] Target server reports sms_mock=false. Load tests require mock SMS!`);
-  }
-  console.log(`[SAFETY GUARD PASS] Verified target database '${cfg.db_name}' with sms_mock=${cfg.sms_mock}`);
+  console.log(`[SAFETY GUARD PASS] Verified target database '${cfg.db_name}'.`);
   return {};
 }
 
@@ -61,10 +58,10 @@ export default function () {
     return;
   }
 
-  const debugOtp = otpReqRes.json('debug_otp') || '123456';
+  const testOtp = '123456';
   const verifyRes = http.post(
     `${BASE_URL}/api/v1/auth/citizen/verify-otp/`,
-    JSON.stringify({ phone: testPhone, code: debugOtp }),
+    JSON.stringify({ phone: testPhone, code: testOtp }),
     { headers: { 'Content-Type': 'application/json' } }
   );
 

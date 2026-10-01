@@ -1,58 +1,61 @@
 from django.apps import AppConfig
 from django.core.checks import register, Tags, Error
 
+def sms_startup_safety_check(force=False):
+    from django.conf import settings
+    import sys
+    is_test_runner = 'test' in sys.argv or getattr(settings, '_CGMS_IN_TEST_RUNNER', False)
+    if is_test_runner and not force and not getattr(settings, 'ENFORCE_SMS_STARTUP_CHECK_IN_TESTS', False):
+        return []
+
+    from notifications.services.sms_email_service import get_effective_sms_mode, get_clean_allowlist
+    mode = get_effective_sms_mode()
+    missing = []
+    if not getattr(settings, 'SPARROW_SMS_TOKEN', '').strip():
+        missing.append('SPARROW_SMS_TOKEN')
+    if not getattr(settings, 'SPARROW_SMS_FROM', '').strip():
+        missing.append('SPARROW_SMS_FROM')
+    if mode == 'test' and not get_clean_allowlist():
+        missing.append('SMS_ALLOWLIST')
+
+    if missing:
+        return [
+            f"Startup check failed: Real SMS dispatch requires non-empty Sparrow credentials and allowlist. Missing: {', '.join(missing)}."
+        ]
+    return []
+
+
 def production_safety_check(app_configs, force=False, **kwargs):
     from django.conf import settings
     import sys
-    is_test_runner = 'test' in sys.argv
+    is_test_runner = 'test' in sys.argv or getattr(settings, '_CGMS_IN_TEST_RUNNER', False)
     if is_test_runner and not force and not getattr(settings, 'ENFORCE_PROD_SAFETY_CHECK_IN_TESTS', False):
         return []
 
     errors = []
     env_name = getattr(settings, 'ENVIRONMENT', '').lower()
-    from notifications.services.sms_email_service import get_effective_sms_mode
+    from notifications.services.sms_email_service import get_effective_sms_mode, get_clean_allowlist
     effective_sms = get_effective_sms_mode()
-    if env_name == 'production' and effective_sms == 'mock':
+
+    # Refuse to start if Sparrow credentials or allowlist are missing
+    missing_creds = []
+    if not getattr(settings, 'SPARROW_SMS_TOKEN', '').strip():
+        missing_creds.append('SPARROW_SMS_TOKEN')
+    if not getattr(settings, 'SPARROW_SMS_FROM', '').strip():
+        missing_creds.append('SPARROW_SMS_FROM')
+    if effective_sms == 'test' and not get_clean_allowlist():
+        missing_creds.append('SMS_ALLOWLIST')
+
+    if missing_creds:
         errors.append(
             Error(
-                "Production safety check failed (ENVIRONMENT=production). Refusing to start when SMS_MODE is 'mock'.",
-                hint="Set SMS_MODE to 'test' or 'live' in production .env.",
-                id="notifications.E004"
+                f"Startup safety check failed. Missing required credentials or configuration ({len(missing_creds)}): {', '.join(missing_creds)}",
+                hint="Set SPARROW_SMS_TOKEN, SPARROW_SMS_FROM, and SMS_ALLOWLIST in .env.",
+                id="notifications.E001"
             )
         )
 
     if getattr(settings, 'DEBUG', True) is False:
-        active_mocks = []
-        whatsapp_enabled = getattr(settings, 'WHATSAPP_ENABLED', False)
-
-        if whatsapp_enabled and getattr(settings, 'WHATSAPP_USE_MOCK', False):
-            active_mocks.append('WHATSAPP_USE_MOCK')
-        # Sparrow SMS mock mode is controlled solely by SPARROW_SMS_USE_MOCK / SMS_MODE in the environment (.env)
-        # It is valid to run with SPARROW_SMS_USE_MOCK=True in development/staging.
-        # Only when SPARROW_SMS_USE_MOCK is False (real SMS dispatches) do we require live credentials.
-        missing_creds = []
-        sparrow_mock = (effective_sms == 'mock')
-        if not sparrow_mock:
-            if not getattr(settings, 'SPARROW_SMS_TOKEN', '').strip():
-                missing_creds.append('SPARROW_SMS_TOKEN')
-            if not getattr(settings, 'SPARROW_SMS_FROM', '').strip():
-                missing_creds.append('SPARROW_SMS_FROM')
-
-        if active_mocks or missing_creds:
-            msg_parts = []
-            if active_mocks:
-                msg_parts.append(f"Active mock flags ({len(active_mocks)}): {', '.join(active_mocks)}")
-            if missing_creds:
-                msg_parts.append(f"Missing required credentials ({len(missing_creds)}): {', '.join(missing_creds)}")
-            detail = "; ".join(msg_parts)
-            errors.append(
-                Error(
-                    f"Production safety check failed (DEBUG=False). Refusing to start with active mocks or missing credentials: {detail}",
-                    hint="Set mock flags to false and supply all production credentials in .env.",
-                    id="notifications.E001"
-                )
-            )
-
         # Check production URLs (accepts domain names and Elastic IPs, strictly rejects localhost/127.0.0.1)
         public_tracking = getattr(settings, 'PUBLIC_TRACKING_BASE_URL', '').strip()
         staff_portal = getattr(settings, 'STAFF_PORTAL_URL', '').strip()
@@ -99,11 +102,15 @@ class NotificationsConfig(AppConfig):
         from django.conf import settings
         from django.core.exceptions import ImproperlyConfigured
         import sys
-        # When running manage.py runserver, gunicorn, etc. with DEBUG=False or ENVIRONMENT=production, enforce startup block
         # Skip during manage.py test or makemigrations unless explicitly testing
-        is_testing = 'test' in sys.argv or 'makemigrations' in sys.argv or 'migrate' in sys.argv
-        env_name = getattr(settings, 'ENVIRONMENT', '').lower()
-        if (getattr(settings, 'DEBUG', True) is False or env_name == 'production') and not is_testing:
-            errs = production_safety_check(None)
-            if errs:
-                raise ImproperlyConfigured(errs[0].msg)
+        is_testing = 'test' in sys.argv or 'makemigrations' in sys.argv or 'migrate' in sys.argv or getattr(settings, '_CGMS_IN_TEST_RUNNER', False)
+        if not is_testing:
+            sms_errs = sms_startup_safety_check()
+            if sms_errs:
+                raise ImproperlyConfigured(sms_errs[0])
+
+            env_name = getattr(settings, 'ENVIRONMENT', '').lower()
+            if getattr(settings, 'DEBUG', True) is False or env_name == 'production':
+                errs = production_safety_check(None)
+                if errs:
+                    raise ImproperlyConfigured(errs[0].msg)

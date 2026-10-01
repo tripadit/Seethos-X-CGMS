@@ -158,7 +158,6 @@ Ensure key settings:
 - `DB_PORT=6432` *(Connect via PgBouncer)*
 - `SMS_MODE=test` *(Initial production boot starts safely in 'test' mode with allowlist)*
 - `SMS_ALLOWLIST=9867071401,9705689558`
-- `SPARROW_SMS_USE_MOCK=false`
 - `SPARROW_SMS_TOKEN=<production_carrier_token>`
 - `SMS_DAILY_CAP=2000`
 - `SENTRY_DSN=https://<key>@sentry.io/<project>`

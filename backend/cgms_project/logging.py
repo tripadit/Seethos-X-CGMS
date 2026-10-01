@@ -37,7 +37,7 @@ class RequestIDMiddleware(MiddlewareMixin):
 # Nepal mobile phone: 98XXXXXXXX, 97XXXXXXXX, +97798XXXXXXXX, 97798XXXXXXXX
 PHONE_PATTERN = re.compile(r'(\b(?:\+?977[- ]?)?)(9[78]\d{2})\d{4}(\d{2}\b)')
 # OTP pattern: 6 digits following otp/code keywords, or standalone in OTP contexts
-OTP_KEYWORD_PATTERN = re.compile(r'((?:otp|code|verification_code|debug_otp|pin)["\':\s=]+)(\d{6})\b', re.IGNORECASE)
+OTP_KEYWORD_PATTERN = re.compile(r'((?:otp|code|verification_code|pin)["\':\s=]+)(\d{6})\b', re.IGNORECASE)
 # General sensitive fields (passwords, tokens, keys)
 SECRET_PATTERN = re.compile(r'((?:password|secret|token|authorization|bearer|api[_-]?key)["\':\s=]+)([^\s,",\'\}]+)', re.IGNORECASE)
 

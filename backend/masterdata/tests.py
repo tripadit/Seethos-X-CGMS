@@ -10,6 +10,7 @@ from django.core.cache import cache
 from authentication.models import User, Citizen, OTPRequest
 from masterdata.models import Department, Category, AuditLog, PartnerAPIKey, Ward
 from grievances.models import Complaint, ReassignmentLog
+from cgms_project.test_runner import FakeSparrowClient
 
 
 class PartnerAPIAuthenticationTests(TestCase):
@@ -81,7 +82,7 @@ class PartnerAPIFlowTests(TestCase):
             default_sla_hours=24,
             default_reply_sla_hours=12
         )
-        self.phone = "9800000001"
+        self.phone = "9867071401"
 
         from django.contrib.gis.geos import Polygon
         poly = Polygon([
@@ -99,7 +100,7 @@ class PartnerAPIFlowTests(TestCase):
 
     def test_full_partner_citizen_and_complaint_lifecycle(self):
         # 1. Partner requests OTP for citizen
-        with override_settings(DEBUG=True):
+        with override_settings(DEBUG=True, SMS_MODE='test', SMS_ALLOWLIST=['9867071401']):
             otp_req_resp = self.client.post(
                 "/api/partner/v1/otp/request/",
                 {"phone": self.phone},
@@ -107,7 +108,8 @@ class PartnerAPIFlowTests(TestCase):
                 format="json"
             )
             self.assertEqual(otp_req_resp.status_code, status.HTTP_200_OK)
-            otp_code = otp_req_resp.data.get("debug_otp")
+            self.assertNotIn("debug_otp", otp_req_resp.data)
+            otp_code = FakeSparrowClient.get_last_otp(self.phone)
 
         # 2. Partner verifies OTP for citizen and receives Bearer JWT
         verify_resp = self.client.post(
@@ -189,19 +191,20 @@ class PartnerAPIFlowTests(TestCase):
 
     def test_partner_complaint_submission_with_ward_number(self):
         # 1. Obtain authenticated citizen token
-        with override_settings(DEBUG=True):
+        with override_settings(DEBUG=True, SMS_MODE='test', SMS_ALLOWLIST=['9867071401']):
             otp_req = self.client.post(
                 "/api/partner/v1/otp/request/",
-                {"phone": "9800000003"},
+                {"phone": "9867071401"},
                 HTTP_X_API_KEY=self.raw_key,
                 format="json"
             )
             self.assertEqual(otp_req.status_code, status.HTTP_200_OK)
-            code = otp_req.data.get("debug_otp")
+            self.assertNotIn("debug_otp", otp_req.data)
+            code = FakeSparrowClient.get_last_otp("9867071401")
 
         verify_resp = self.client.post(
             "/api/partner/v1/otp/verify/",
-            {"phone": "9800000003", "code": code, "full_name": "Ward 3 Citizen"},
+            {"phone": "9867071401", "code": code, "full_name": "Ward 3 Citizen"},
             HTTP_X_API_KEY=self.raw_key,
             format="json"
         )
@@ -250,19 +253,20 @@ class PartnerAPIFlowTests(TestCase):
 
     def test_partner_token_refresh_and_staff_endpoint_protection(self):
         # 1. Login via OTP to get tokens
-        with override_settings(DEBUG=True):
+        with override_settings(DEBUG=True, SMS_MODE='test', SMS_ALLOWLIST=['9867071401']):
             otp_req = self.client.post(
                 "/api/partner/v1/otp/request/",
-                {"phone": "9800000004"},
+                {"phone": "9867071401"},
                 HTTP_X_API_KEY=self.raw_key,
                 format="json"
             )
             self.assertEqual(otp_req.status_code, status.HTTP_200_OK)
-            code = otp_req.data.get("debug_otp")
+            self.assertNotIn("debug_otp", otp_req.data)
+            code = FakeSparrowClient.get_last_otp("9867071401")
 
         verify_resp = self.client.post(
             "/api/partner/v1/otp/verify/",
-            {"phone": "9800000004", "code": code, "full_name": "Citizen Refresh Test"},
+            {"phone": "9867071401", "code": code, "full_name": "Citizen Refresh Test"},
             HTTP_X_API_KEY=self.raw_key,
             format="json"
         )
@@ -553,11 +557,7 @@ class PartnerAPIRateLimitAndLoggingTests(TestCase):
 
     def test_partner_otp_debug_otp_three_conditions_strict(self):
         """
-        debug_otp must ONLY be returned when ALL 3 conditions are satisfied:
-        1. ENVIRONMENT == 'staging'
-        2. Partner key is SANDBOX
-        3. SPARROW_SMS_USE_MOCK is True
-        Must NEVER be returned in production, never for live keys, never when real SMS is active.
+        debug_otp must NEVER be returned in any environment or key type.
         """
         live_key_obj, live_raw_key = PartnerAPIKey.create_key(
             name="Live App",
@@ -565,11 +565,11 @@ class PartnerAPIRateLimitAndLoggingTests(TestCase):
             ip_allowlist="198.51.100.42"
         )
 
-        phone_num = "+9779800000088"
+        phone_num = "9867071401"
         partner_ip = "198.51.100.42"
 
-        # Case 1: staging + sandbox key + mock SMS = True -> debug_otp returned
-        with override_settings(ENVIRONMENT='staging', SPARROW_SMS_USE_MOCK=True):
+        # Case 1: staging + sandbox key -> 200 OK, NO debug_otp returned
+        with override_settings(ENVIRONMENT='staging', SMS_MODE='test', SMS_ALLOWLIST=[phone_num]):
             resp = self.client.post(
                 "/api/partner/v1/otp/request/",
                 {"phone": phone_num},
@@ -578,10 +578,11 @@ class PartnerAPIRateLimitAndLoggingTests(TestCase):
                 REMOTE_ADDR=partner_ip
             )
             self.assertEqual(resp.status_code, status.HTTP_200_OK)
-            self.assertIn("debug_otp", resp.data)
+            self.assertNotIn("debug_otp", resp.data)
+            self.assertIsNotNone(FakeSparrowClient.get_last_otp(phone_num))
 
-        # Case 2: Sandbox key in production -> strictly rejected with 403 ENVIRONMENT_MISMATCH (cannot get debug_otp)
-        with override_settings(ENVIRONMENT='production', SPARROW_SMS_USE_MOCK=False):
+        # Case 2: Sandbox key in production -> strictly rejected with 403 ENVIRONMENT_MISMATCH
+        with override_settings(ENVIRONMENT='production', SMS_MODE='test', SMS_ALLOWLIST=[phone_num]):
             resp = self.client.post(
                 "/api/partner/v1/otp/request/",
                 {"phone": phone_num},
@@ -593,7 +594,7 @@ class PartnerAPIRateLimitAndLoggingTests(TestCase):
             self.assertEqual(resp.data.get("error", {}).get("code"), "ENVIRONMENT_MISMATCH")
 
         # Case 3: Live key in production -> 200 OK but NEVER returns debug_otp
-        with override_settings(ENVIRONMENT='production', SPARROW_SMS_USE_MOCK=False, SPARROW_SMS_TOKEN='dummy', SMS_ALLOWLIST=[phone_num]):
+        with override_settings(ENVIRONMENT='production', SPARROW_SMS_TOKEN='dummy', SMS_MODE='test', SMS_ALLOWLIST=[phone_num]):
             resp = self.client.post(
                 "/api/partner/v1/otp/request/",
                 {"phone": phone_num},
@@ -604,8 +605,8 @@ class PartnerAPIRateLimitAndLoggingTests(TestCase):
             self.assertEqual(resp.status_code, status.HTTP_200_OK)
             self.assertNotIn("debug_otp", resp.data)
 
-        # Case 4: Staging env + sandbox key + mock SMS = False -> 200 OK but NO debug_otp (real SMS active)
-        with override_settings(ENVIRONMENT='staging', SPARROW_SMS_USE_MOCK=False, SPARROW_SMS_TOKEN='dummy', SMS_ALLOWLIST=[phone_num]):
+        # Case 4: Staging env + sandbox key -> 200 OK but NO debug_otp
+        with override_settings(ENVIRONMENT='staging', SPARROW_SMS_TOKEN='dummy', SMS_MODE='test', SMS_ALLOWLIST=[phone_num]):
             resp = self.client.post(
                 "/api/partner/v1/otp/request/",
                 {"phone": phone_num},

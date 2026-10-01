@@ -342,8 +342,7 @@ sudo systemctl enable --now gunicorn celery celerybeat nginx
 | `REDIS_URL` | `redis://127.0.0.1:6379/1` | Redis cache database index. |
 | `CELERY_BROKER_URL` | `redis://127.0.0.1:6379/0` | Redis task queue broker index. |
 | `TRUSTED_PROXIES` | `127.0.0.1` | IP addresses of trusted reverse proxies. |
-| `SPARROW_SMS_USE_MOCK` | `false` | Legacy alias for `SMS_MODE=mock`. Kept for backward compatibility. |
-| `SMS_MODE` | `mock` \| `test` \| `live` | Primary SMS switch (`mock` for local dev/tests, `test` for allowlist only, `live` for all citizens). |
+| `SMS_MODE` | `test` \| `live` | Primary SMS switch (`test` for allowlist only, `live` for all citizens in production). |
 | `SMS_ALLOWLIST` | `9867071401,9705689558` | Comma-separated numbers allowed in `test` mode (cleared in `live`). |
 | `SPARROW_SMS_TOKEN` | `[SPARROW_LIVE_TOKEN]` | Live API token issued by Sparrow SMS. |
 | `SPARROW_SMS_FROM` | `TheAlert` | Approved alphanumeric Sender ID. |
@@ -396,7 +395,7 @@ sudo systemctl restart cgms-gunicorn cgms-celery-worker cgms-celery-beat
 ```
 
 3. **Verify the new caps are active**:
-Quotas and sensitive usage metrics are protected under the Super Admin endpoint `GET /api/v1/notifications/sms/usage/` (the public `/api/v1/config-status/` returns only `{sms_mock, debug, db_name, sms_mode}`):
+Quotas and sensitive usage metrics are protected under the Super Admin endpoint `GET /api/v1/notifications/sms/usage/` (the public `/api/v1/config-status/` returns only `{debug, db_name, sms_mode}`):
 ```bash
 curl -s -H "Authorization: Bearer <SUPER_ADMIN_JWT_TOKEN>" \
   http://127.0.0.1:8000/api/v1/notifications/sms/usage/ | jq '{sms_mode, otp_hourly_cap, otp_daily_cap, sms_daily_cap}'

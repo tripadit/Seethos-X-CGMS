@@ -50,7 +50,7 @@ CGMS provides strict environment isolation between staging and production tiers:
 
 | Environment | Base URL Placeholder | Allowed API Key Prefix | SMS Mode |
 |---|---|---|---|
-| **Staging / Sandbox** | `https://STAGING_DOMAIN/api/partner/v1` | `cgms_test_<hex_32>` | Mock SMS (console / DB logs) |
+| **Staging / Sandbox** | `https://STAGING_DOMAIN/api/partner/v1` | `cgms_test_<hex_32>` | Test Mode SMS (Allowlist only) |
 | **Production** | `https://PROD_DOMAIN/api/partner/v1` | `cgms_live_<hex_32>` | Real Sparrow SMS Telecom |
 
 > [!IMPORTANT]

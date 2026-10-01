@@ -61,15 +61,16 @@ Sparrow SMS is the primary telecommunications carrier gateway for the Municipali
 
 ```ini
 # Sparrow SMS Production Configuration
-SPARROW_SMS_USE_MOCK=false
+SMS_MODE=test  # Use 'test' for allowlist only or 'live' for public production
+SMS_ALLOWLIST=9867071401,9705689558
 SPARROW_SMS_TOKEN=v2_YOUR_PRODUCTION_SPARROW_API_TOKEN_HERE
 SPARROW_SMS_FROM=BHM-CGMS
 PUBLIC_TRACKING_BASE_URL=https://cgms.budhanilkantha.gov.np
 ```
 
-> [!WARNING]
-> **Mock vs Production Mode**:
-> When `SPARROW_SMS_USE_MOCK=true`, the system logs SMS payloads to the database (`NotificationLog`) and console without contacting Sparrow's servers. In production, this **MUST** be set to `false` for real telecom delivery.
+> [!NOTE]
+> **SMS Mode (Test vs Live)**:
+> In `SMS_MODE=test`, real SMS messages are dispatched strictly to numbers in `SMS_ALLOWLIST`. All other numbers are safely blocked (`BLOCKED_BY_ALLOWLIST`). In `SMS_MODE=live`, real SMS is delivered to any valid Nepali mobile number across all carriers. To transition between modes on the server, use `deploy/sms_mode.sh test|live|status`.
 
 ---
 

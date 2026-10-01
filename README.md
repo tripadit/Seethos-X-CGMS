@@ -150,10 +150,10 @@ As mandated by design specifications, only external third-party communication pr
    - Stubbed in `backend/notifications/services/whatsapp_service.py`.
    - Logs the payload and returns simulated delivery.
    - Configurable success/failure toggle via `MOCK_WHATSAPP_SUCCESS` (defaults to `True`; set to `False` to simulate gateway outages).
-2. **SMS Gateway Provider**:
-   - Stubbed in `backend/notifications/services/sms_email_service.py`.
-   - Configurable success/failure toggle via `MOCK_SMS_SUCCESS`.
-   - Activated automatically as the real fallback when WhatsApp delivery fails.
+2. **SMS Gateway Provider (Sparrow SMS)**:
+   - Real telecommunications carrier integration via Sparrow SMS API (`https://api.sparrowsms.com/v2/sms/`).
+   - Governed by `SMS_MODE`: `test` (allowlist-restricted real SMS) or `live` (unrestricted real SMS across Nepal).
+   - Activated automatically for citizen OTPs, status updates, and WhatsApp fallback.
 3. **Ward Polygon Boundaries**:
    - Official surveyed GIS boundaries for all 13 Budhanilkantha Municipality wards are imported from OpenStreetMap (OSM) administrative boundary relations (Relation 12394681 for Budhanilkantha Municipality, and Relations 16108902, 16108898, 16108901, 16108899, 16108900, 16108895, 16108894, 16108896, 16108890, 16108891, 16108893, 16108892, 16108897 for Wards 1 through 13). Extracted and verified on 2026-09-24 (`WARDS_ARE_PLACEHOLDER=false`).
 

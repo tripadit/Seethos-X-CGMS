@@ -28,3 +28,21 @@ app.conf.beat_schedule = {
         'schedule': crontab(hour=6, minute=0),  # runs daily at 6:00 AM
     },
 }
+
+from celery.signals import worker_ready
+import logging
+
+celery_logger = logging.getLogger('cgms_project.celery')
+
+@worker_ready.connect
+def log_sms_mode_at_startup(sender, **kwargs):
+    from notifications.services.sms_email_service import get_effective_sms_mode, get_sms_allowlist_count
+    mode = get_effective_sms_mode()
+    if mode == 'test':
+        count = get_sms_allowlist_count()
+        msg = f"SMS mode: TEST ({count} numbers)"
+    else:
+        msg = "SMS mode: LIVE"
+    celery_logger.info(msg)
+    print(f"\n[Celery Worker] {msg}\n", flush=True)
+

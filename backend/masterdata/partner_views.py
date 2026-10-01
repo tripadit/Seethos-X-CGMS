@@ -111,20 +111,6 @@ class PartnerOTPRequestView(views.APIView):
         )
 
         resp_data = {'message': 'Verification code sent to citizen via SMS.', 'phone': phone}
-
-        # Staging sandbox helper: debug_otp is ONLY returned when ALL THREE conditions are met:
-        # 1. ENVIRONMENT == 'staging'
-        # 2. Key type is SANDBOX
-        # 3. SPARROW_SMS_USE_MOCK is True
-        # Never returned in production, never returned for live keys, never returned when real SMS is active.
-        is_staging_env = getattr(settings, 'ENVIRONMENT', '').lower() == 'staging'
-        partner_key = getattr(request, 'partner_key', None)
-        is_sandbox_key = partner_key is not None and partner_key.key_type == PartnerAPIKey.KeyType.SANDBOX
-        is_mock_sms = getattr(settings, 'SPARROW_SMS_USE_MOCK', False) is True
-
-        if is_staging_env and is_sandbox_key and is_mock_sms:
-            resp_data['debug_otp'] = raw_code
-
         return Response(resp_data, status=status.HTTP_200_OK)
 
 

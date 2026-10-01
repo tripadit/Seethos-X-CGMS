@@ -253,7 +253,7 @@ class CGMSSecurityAndIDORTests(TestCase):
         self.assertTrue(self.user_super_admin.is_totp_enabled)
 
     # 7. Daily SMS Cap blocking non-critical notifications
-    @override_settings(SMS_ALLOWLIST=[])
+    @override_settings(SMS_MODE='test', SMS_ALLOWLIST=['9867071401'])
     def test_daily_sms_cap_blocking_non_critical(self):
         today = timezone.now().strftime('%Y-%m-%d')
         today_key = f"cgms_daily_sms_count_{today}"
@@ -263,7 +263,7 @@ class CGMSSecurityAndIDORTests(TestCase):
 
         # Non-critical send is blocked
         result_non_critical = send_sparrow_sms(
-            recipient='9800000001',
+            recipient='9867071401',
             message_type='ROUTINE_REMINDER',
             content='Routine reminder notification'
         )
@@ -272,7 +272,7 @@ class CGMSSecurityAndIDORTests(TestCase):
 
         # Critical OTP send is still permitted
         result_critical = send_sparrow_sms(
-            recipient='9800000001',
+            recipient='9867071401',
             message_type='CITIZEN_LOGIN_OTP',
             content='Your CGMS verification code is 123456.'
         )

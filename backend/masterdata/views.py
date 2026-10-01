@@ -164,8 +164,6 @@ class DepartmentViewSet(viewsets.ModelViewSet):
             'department_id': dept.id,
             'pending_phone': new_phone,
         }
-        if getattr(settings, 'DEBUG', False) is True and getattr(settings, 'SPARROW_SMS_USE_MOCK', False) is True:
-            resp['debug_otp'] = raw_code
 
         return Response(resp, status=status.HTTP_200_OK)
 

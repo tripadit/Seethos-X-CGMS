@@ -212,14 +212,12 @@ STAFF_PORTAL_BASE_URL=https://${HOST_ARG}/staff/
 SUPER_ADMIN_PHONE=9851000000
 
 # SMS Runtime Gateway Mode & Protection:
-# 'mock': simulated (dev/tests only; blocked in production)
-# 'test': real SMS strictly restricted to allowlisted numbers
-# 'live': real SMS to all valid Nepali mobile numbers
+# 'test': real SMS strictly restricted to allowlisted numbers (default)
+# 'live': real SMS to all valid Nepali mobile numbers (production only)
 SMS_MODE=test
 SMS_ALLOWLIST=9867071401,9705689558
 
 # Sparrow SMS (Nepal) Gateway Credentials:
-SPARROW_SMS_USE_MOCK=false
 SPARROW_SMS_TOKEN=replace_with_sparrow_sms_token
 SPARROW_SMS_FROM=TheAlert
 
@@ -251,7 +249,6 @@ def set_var(content, k, v):
     return p.sub(f'{k}={v}', content) if p.search(content) else content + f'\n{k}={v}'
 c = set_var(c, 'SMS_MODE', 'test')
 c = set_var(c, 'SMS_ALLOWLIST', '9867071401,9705689558')
-c = set_var(c, 'SPARROW_SMS_USE_MOCK', 'false')
 with open(path, 'w') as f:
     f.write(c)
 "

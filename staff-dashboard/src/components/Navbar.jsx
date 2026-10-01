@@ -149,15 +149,10 @@ export default function Navbar({ user, activeTab, setActiveTab, onLogout }) {
                     <span className="w-2 h-2 rounded-full mr-1.5 bg-emerald-400 animate-pulse"></span>
                     SMS: LIVE — all citizens
                   </span>
-                ) : smsUsage.sms_mode === 'test' ? (
+                ) : (
                   <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-950/80 text-amber-300 border border-amber-500/40 shadow-xs">
                     <span className="w-2 h-2 rounded-full mr-1.5 bg-amber-400"></span>
                     SMS: TEST — only {smsUsage.allowlist_count || 0} allowlisted numbers receive SMS
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-800 text-slate-300 border border-slate-600 shadow-xs">
-                    <span className="w-2 h-2 rounded-full mr-1.5 bg-slate-400"></span>
-                    SMS: MOCK — no messages sent
                   </span>
                 )}
               </div>

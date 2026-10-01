@@ -290,7 +290,7 @@ sudo systemctl status cgms-celery-beat
 curl -I https://<YOUR_HOST>/health/
 # Expected: HTTP/2 200 OK
 
-# Config status (SMS Mock status)
+# Config status (SMS Mode & Environment info)
 curl -s https://<YOUR_HOST>/api/v1/config-status/
 ```
 
@@ -305,5 +305,5 @@ curl -s https://<YOUR_HOST>/api/v1/config-status/
 | **Public Tracking** | `https://<YOUR_HOST>/track/<token>` | Unguessable tracking URL sent to citizen SMS |
 | **Short Link** | `https://<YOUR_HOST>/t/<token>` | 301 redirect to `/track/<token>` |
 | **Deep Health** | `https://<YOUR_HOST>/health/` | Checks PostgreSQL, Redis, and Celery |
-| **Config Status** | `https://<YOUR_HOST>/api/v1/config-status/` | Mock flags and environment info |
+| **Config Status** | `https://<YOUR_HOST>/api/v1/config-status/` | SMS mode, database, and environment info |
 | **Partner API** | `https://<YOUR_HOST>/api/partner/v1/` | Municipality mobile app integration |

@@ -212,7 +212,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
     try {
       const [logsRes, creditRes] = await Promise.all([
         apiClient.get('/notifications/logs/'),
-        apiClient.get('/notifications/sms/credits/').catch(err => ({ data: { credits_available: null, mock: true, display_text: 'Mock mode' } }))
+        apiClient.get('/notifications/sms/credits/').catch(err => ({ data: { credits_available: null, display_text: 'Unavailable' } }))
       ]);
       setNotificationLogs(logsRes.data.results || logsRes.data);
       if (creditRes && creditRes.data) {
@@ -512,7 +512,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
       )}
 
       {/* Sparrow SMS Low Balance Alert Banner (< 500 credits) */}
-      {smsCreditInfo && !smsCreditInfo.mock && typeof smsCreditInfo.credits_available === 'number' && smsCreditInfo.credits_available < 500 && (
+      {smsCreditInfo && typeof smsCreditInfo.credits_available === 'number' && smsCreditInfo.credits_available < 500 && (
         <div className="mb-6 p-4 bg-amber-50 border border-amber-300 rounded-lg flex items-start space-x-3 text-amber-900 shadow-xs">
           <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
           <div className="flex-1">
@@ -576,19 +576,14 @@ export default function SuperAdminDashboard({ activeSubTab }) {
         {smsUsage && (
           <div className="flex items-center">
             {smsUsage.sms_mode === 'live' ? (
-              <span className="inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300 shadow-xs">
+              <span className="inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-900 border border-emerald-300 shadow-xs">
                 <span className="w-2.5 h-2.5 rounded-full mr-2 bg-emerald-500 animate-pulse"></span>
                 SMS: LIVE — all citizens
               </span>
-            ) : smsUsage.sms_mode === 'test' ? (
+            ) : (
               <span className="inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-900 border border-amber-300 shadow-xs">
                 <span className="w-2.5 h-2.5 rounded-full mr-2 bg-amber-500"></span>
                 SMS: TEST — only {smsUsage.allowlist_count ?? 0} allowlisted numbers receive SMS
-              </span>
-            ) : (
-              <span className="inline-flex items-center px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-200 text-slate-800 border border-slate-300 shadow-xs">
-                <span className="w-2.5 h-2.5 rounded-full mr-2 bg-slate-500"></span>
-                SMS: MOCK — no messages sent
               </span>
             )}
           </div>
@@ -699,14 +694,12 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                 <div className="text-lg font-bold text-slate-900 font-mono">
                   {smsUsage.sparrow_credits != null
                     ? Number(smsUsage.sparrow_credits).toLocaleString()
-                    : (smsUsage.sms_mode === 'mock' ? 'Mock Active' : 'N/A')}
+                    : 'N/A'}
                 </div>
                 <div className="text-[10px] text-slate-500 mt-0.5">
-                  {smsUsage.sms_mode === 'mock'
-                    ? 'Offline simulation mode'
-                    : (smsUsage.sparrow_credits != null && smsUsage.sparrow_credits < 500
-                        ? 'Low credit alert (< 500)'
-                        : 'Live gateway credit balance')}
+                  {smsUsage.sparrow_credits != null && smsUsage.sparrow_credits < 500
+                    ? 'Low credit alert (< 500)'
+                    : 'Live gateway credit balance'}
                 </div>
               </div>
             </div>
@@ -718,7 +711,7 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                 <div className="text-lg font-bold text-slate-900 font-mono">
                   {smsUsage.estimated_complaints_remaining != null
                     ? `~${Number(smsUsage.estimated_complaints_remaining).toLocaleString()}`
-                    : (smsUsage.sms_mode === 'mock' ? 'Unlimited' : 'N/A')}
+                    : 'N/A'}
                 </div>
                 <div className="text-[10px] text-slate-500 mt-0.5">
                   {`Avg ${(smsUsage.avg_credits_per_complaint || 5.0).toFixed(1)} credits/complaint (7d)`}
@@ -1168,13 +1161,8 @@ export default function SuperAdminDashboard({ activeSubTab }) {
                 <div className="flex items-center space-x-2 px-3 py-1.5 bg-amber-50 border border-amber-200 rounded text-xs font-semibold text-amber-900 shadow-xs">
                   <span>Sparrow SMS Credits:</span>
                   <span className="font-mono font-bold text-amber-950">
-                    {smsCreditInfo.mock ? (smsCreditInfo.display_text || 'Mock mode') : (smsCreditInfo.credits_available !== undefined ? smsCreditInfo.credits_available : 'N/A')}
+                    {smsCreditInfo.credits_available !== undefined ? smsCreditInfo.credits_available : (smsCreditInfo.credits ?? 'N/A')}
                   </span>
-                  {smsCreditInfo.mock && (
-                    <span className="px-1.5 py-0.5 bg-amber-200 text-amber-800 text-[10px] rounded uppercase font-mono font-bold">
-                      Mock
-                    </span>
-                  )}
                 </div>
               )}
               {whatsappEnabled && (

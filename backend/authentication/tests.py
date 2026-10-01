@@ -21,26 +21,26 @@ class CitizenAuthenticationTests(TestCase):
         self.phone = "9800000001"
 
     def test_otp_request_and_debug_otp_behavior(self):
-        # Under DEBUG=True and SPARROW_SMS_USE_MOCK=True, debug_otp should be returned
-        with override_settings(DEBUG=True, SPARROW_SMS_USE_MOCK=True):
-            resp = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": self.phone}, format="json")
+        from cgms_project.test_runner import FakeSparrowClient
+        phone = "9867071401"
+        # Under DEBUG=True, debug_otp must NEVER be returned; OTP is captured by FakeSparrowClient
+        with override_settings(DEBUG=True):
+            resp = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": phone}, format="json")
             self.assertEqual(resp.status_code, status.HTTP_200_OK)
-            self.assertIn("debug_otp", resp.data)
-            self.assertEqual(len(resp.data["debug_otp"]), 6)
+            self.assertNotIn("debug_otp", resp.data)
+            otp = FakeSparrowClient.get_last_otp(phone)
+            self.assertIsNotNone(otp)
+            self.assertEqual(len(otp), 6)
 
-        # Under DEBUG=True but SPARROW_SMS_USE_MOCK=False, debug_otp must NOT be returned
-        with override_settings(DEBUG=True, SPARROW_SMS_USE_MOCK=False):
-            phone2 = "9800000002"
+        # Under DEBUG=False, debug_otp must NEVER be returned
+        with override_settings(DEBUG=False):
+            phone2 = "9705689558"
             resp = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": phone2}, format="json")
             self.assertEqual(resp.status_code, status.HTTP_200_OK)
             self.assertNotIn("debug_otp", resp.data)
-
-        # Under DEBUG=False, debug_otp must NEVER be returned
-        with override_settings(DEBUG=False, SPARROW_SMS_USE_MOCK=True):
-            phone3 = "9800000003"
-            resp = self.client.post("/api/v1/auth/citizen/request-otp/", {"phone": phone3}, format="json")
-            self.assertEqual(resp.status_code, status.HTTP_200_OK)
-            self.assertNotIn("debug_otp", resp.data)
+            otp2 = FakeSparrowClient.get_last_otp(phone2)
+            self.assertIsNotNone(otp2)
+            self.assertEqual(len(otp2), 6)
 
     @override_settings(OTP_VERIFY_RATE_LIMIT='100/15m')
     def test_otp_invalidated_after_5_failed_attempts(self):
@@ -418,9 +418,11 @@ class TwoFactorBackupAndRecoveryTests(TestCase):
 
 class StaffCitizenAccountSeparationTests(TestCase):
     def setUp(self):
+        from cgms_project.test_runner import FakeSparrowClient
         cache.clear()
+        FakeSparrowClient.reset()
         self.client = APIClient()
-        self.staff_phone = "9800000060"
+        self.staff_phone = "9811223360"
         self.staff_user = User.objects.create_user(
             username="ephemeral_staff_60",
             password="StrongStaffPass2026!",
@@ -433,15 +435,17 @@ class StaffCitizenAccountSeparationTests(TestCase):
         )
 
     def test_citizen_otp_login_with_staff_phone_never_returns_staff_token(self):
+        from cgms_project.test_runner import FakeSparrowClient
         # 1. Citizen requests OTP with the staff member's phone
-        with override_settings(DEBUG=True, SPARROW_SMS_USE_MOCK=True):
+        with override_settings(DEBUG=True, SMS_ALLOWLIST=[self.staff_phone]):
             req_resp = self.client.post(
                 "/api/v1/auth/citizen/request-otp/",
                 {"phone": self.staff_phone},
                 format="json"
             )
             self.assertEqual(req_resp.status_code, status.HTTP_200_OK)
-            raw_otp = req_resp.data.get("debug_otp")
+            self.assertNotIn("debug_otp", req_resp.data)
+            raw_otp = FakeSparrowClient.get_last_otp(self.staff_phone)
             self.assertIsNotNone(raw_otp)
 
         # 2. Citizen verifies OTP
@@ -472,8 +476,9 @@ class StaffCitizenAccountSeparationTests(TestCase):
         self.client.credentials()
 
     def test_partner_otp_login_with_staff_phone_never_returns_staff_token(self):
+        from cgms_project.test_runner import FakeSparrowClient
         # 1. Partner requests OTP with staff member's phone
-        with override_settings(ENVIRONMENT='staging', SPARROW_SMS_USE_MOCK=True):
+        with override_settings(ENVIRONMENT='staging', SMS_ALLOWLIST=[self.staff_phone]):
             req_resp = self.client.post(
                 "/api/partner/v1/otp/request/",
                 {"phone": self.staff_phone},
@@ -481,7 +486,8 @@ class StaffCitizenAccountSeparationTests(TestCase):
                 format="json"
             )
             self.assertEqual(req_resp.status_code, status.HTTP_200_OK)
-            raw_otp = req_resp.data.get("debug_otp")
+            self.assertNotIn("debug_otp", req_resp.data)
+            raw_otp = FakeSparrowClient.get_last_otp(self.staff_phone)
             self.assertIsNotNone(raw_otp)
 
         # 2. Partner verifies OTP

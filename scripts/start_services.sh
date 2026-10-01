@@ -2,6 +2,7 @@
 # Start all CGMS services in background
 set -e
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export PYTHONUNBUFFERED=1
 
 echo "Checking Redis..."
 brew services start redis 2>/dev/null || redis-server --daemonize yes 2>/dev/null || true

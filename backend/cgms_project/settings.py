@@ -309,7 +309,6 @@ DUPLICATE_WINDOW_DAYS = int(os.environ.get('DUPLICATE_WINDOW_DAYS', '30'))
 
 # Notification Mock Configuration (configurable toggles)
 MOCK_WHATSAPP_SUCCESS = os.environ.get('MOCK_WHATSAPP_SUCCESS', 'true').lower() in ('1', 'true', 'yes')
-MOCK_SMS_SUCCESS = os.environ.get('MOCK_SMS_SUCCESS', 'true').lower() in ('1', 'true', 'yes')
 MOCK_EMAIL_SUCCESS = os.environ.get('MOCK_EMAIL_SUCCESS', 'true').lower() in ('1', 'true', 'yes')
 
 # Operational Flags (SMS-Only vs WhatsApp)
@@ -335,18 +334,14 @@ WHATSAPP_USE_MOCK = os.environ.get('WHATSAPP_USE_MOCK', 'true').lower() in ('1',
 WHATSAPP_DEFAULT_TEMPLATE = os.environ.get('WHATSAPP_DEFAULT_TEMPLATE', 'hello_world')
 
 # Sparrow SMS API Configuration (Nepal Carrier SMS Gateway & WhatsApp Fallback)
-# Governed by SMS_MODE: 'mock' (default), 'test' (allowlist only), 'live' (all citizens)
-# SPARROW_SMS_USE_MOCK is maintained as a backward-compatible alias for 'mock'
+# Governed by SMS_MODE: 'test' (allowlist only; default) or 'live' (all citizens, server only with DEBUG=False)
 _env_sms_mode = os.environ.get('SMS_MODE', '').strip().lower()
-_sparrow_mock_raw = os.environ.get('SPARROW_SMS_USE_MOCK', '').strip().lower()
 
-if _env_sms_mode in ('mock', 'test', 'live'):
+if _env_sms_mode in ('test', 'live'):
     SMS_MODE = _env_sms_mode
-elif _sparrow_mock_raw in ('0', 'false', 'no'):
-    SMS_MODE = 'test' if os.environ.get('SMS_ALLOWLIST') else 'live'
 else:
-    # Default for local dev and tests is 'mock'
-    SMS_MODE = 'mock'
+    # Default is 'test' (real SMS ONLY to numbers in SMS_ALLOWLIST)
+    SMS_MODE = 'test'
 
 # Rule: DEBUG=True can never use "live" (fall back to "test" and log a warning)
 if DEBUG and SMS_MODE == 'live':
@@ -356,20 +351,15 @@ if DEBUG and SMS_MODE == 'live':
     )
     SMS_MODE = 'test'
 
-SPARROW_SMS_USE_MOCK = (SMS_MODE == 'mock')
-
 SPARROW_SMS_TOKEN = os.environ.get('SPARROW_SMS_TOKEN', '')
 SPARROW_SMS_FROM = os.environ.get('SPARROW_SMS_FROM', 'TheAlert')
 SPARROW_SMS_API_URL = os.environ.get('SPARROW_SMS_API_URL', 'https://api.sparrowsms.com/v2/sms/')
 SPARROW_SMS_CREDIT_URL = os.environ.get('SPARROW_SMS_CREDIT_URL', 'https://api.sparrowsms.com/v2/credit/')
-MOCK_SPARROW_SMS_SUCCESS = os.environ.get('MOCK_SPARROW_SMS_SUCCESS', 'true').lower() in ('1', 'true', 'yes')
 
-# Force mock mode and synchronous Celery during test runs
+# Test runner and Celery settings during test runs
 import sys
 if 'test' in sys.argv:
-    if 'SPARROW_SMS_USE_MOCK' not in os.environ and 'SMS_MODE' not in os.environ:
-        SPARROW_SMS_USE_MOCK = True
-        SMS_MODE = 'mock'
+    SMS_MODE = 'test'
     WHATSAPP_USE_MOCK = True
     CELERY_TASK_ALWAYS_EAGER = True
     CELERY_TASK_STORE_EAGER_RESULT = True

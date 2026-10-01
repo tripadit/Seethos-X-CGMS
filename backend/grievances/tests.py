@@ -17,6 +17,7 @@ from grievances.models import Complaint, ComplaintLink, ReassignmentLog, Escalat
 from notifications.models import NotificationLog
 from grievances.tasks import hourly_sla_sweep_task
 from masterdata.tasks import perform_database_backup
+from cgms_project.test_runner import FakeSparrowClient
 
 class CGMSCoreSystemTests(TestCase):
     def setUp(self):
@@ -93,9 +94,9 @@ class CGMSCoreSystemTests(TestCase):
     # -------------------------------------------------------------
     # Test 1: OTP flow issuing a working JWT session
     # -------------------------------------------------------------
-    @override_settings(DEBUG=True, SPARROW_SMS_USE_MOCK=True)
+    @override_settings(DEBUG=True, SMS_MODE='test', SMS_ALLOWLIST=['9867071401', '9705689558'])
     def test_01_otp_flow_issues_working_jwt_session(self):
-        test_phone = '9800000003'
+        test_phone = '9867071401'
 
         # 1. Request OTP
         req_res = self.client.post('/api/v1/auth/citizen/request-otp/', {'phone': test_phone})
@@ -104,7 +105,7 @@ class CGMSCoreSystemTests(TestCase):
         otp_record = OTPRequest.objects.filter(phone=test_phone).first()
         self.assertIsNotNone(otp_record)
         self.assertEqual(len(otp_record.code), 64)  # Stored as HMAC-SHA256 hex digest
-        raw_code = req_res.data.get('debug_otp')
+        raw_code = FakeSparrowClient.get_last_otp(test_phone)
         self.assertIsNotNone(raw_code)
         self.assertEqual(len(raw_code), 6)
 
@@ -311,7 +312,7 @@ class CGMSCoreSystemTests(TestCase):
         from notifications.tasks import send_notification_task
 
         # Force WhatsApp mock to report failure, but SMS to succeed
-        with override_settings(MOCK_WHATSAPP_SUCCESS=False, MOCK_SMS_SUCCESS=True):
+        with override_settings(MOCK_WHATSAPP_SUCCESS=False):
             res = send_notification_task(
                 recipient='+9779800000002',
                 message_type='TEST_FALLBACK_CHECK',
@@ -330,10 +331,10 @@ class CGMSCoreSystemTests(TestCase):
     # -------------------------------------------------------------
     # Test 8: Department phone number change requires confirmation
     # -------------------------------------------------------------
-    @override_settings(DEBUG=True, SPARROW_SMS_USE_MOCK=True)
+    @override_settings(DEBUG=True, SMS_MODE='test', SMS_ALLOWLIST=['9867071401'])
     def test_08_department_phone_change_requires_confirmation(self):
         self.client.force_authenticate(user=self.admin)
-        new_phone = '9800000005'
+        new_phone = '9867071401'
 
         # 1. Request phone change
         req_res = self.client.post(f'/api/v1/departments/{self.dept_roads.id}/request-phone-change/', {
@@ -355,7 +356,7 @@ class CGMSCoreSystemTests(TestCase):
         otp = OTPRequest.objects.filter(phone=new_phone, purpose=OTPRequest.Purpose.DEPT_PHONE_CONFIRM).first()
         self.assertIsNotNone(otp)
         self.assertEqual(len(otp.code), 64)  # Stored as HMAC-SHA256 hex digest
-        raw_code = req_res.data.get('debug_otp')
+        raw_code = FakeSparrowClient.get_last_otp(new_phone)
 
         conf_res = self.client.post(f'/api/v1/departments/{self.dept_roads.id}/confirm-phone-change/', {
             'code': raw_code

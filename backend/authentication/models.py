@@ -143,8 +143,11 @@ class OTPRequest(models.Model):
 
     @classmethod
     def generate_otp(cls, phone: str, purpose: str = Purpose.CITIZEN_AUTH, validity_minutes: int = 10) -> 'OTPRequest':
-        # 6-digit cryptographically secure random code
-        raw_code = f"{secrets.randbelow(900000) + 100000}"
+        # In loadtest environment running against cgms_loadtest, use static code '123456'
+        if getattr(settings, 'DATABASES', {}).get('default', {}).get('NAME') == 'cgms_loadtest':
+            raw_code = '123456'
+        else:
+            raw_code = f"{secrets.randbelow(900000) + 100000}"
         hashed_code = hash_otp_code(raw_code)
         # Invalidate previous unverified OTPs for the same phone & purpose
         cls.objects.filter(phone=phone, purpose=purpose, is_verified=False).delete()

@@ -387,10 +387,10 @@ def check_whatsapp_health_task():
 @shared_task(name='notifications.tasks.get_celery_worker_sms_mode')
 def get_celery_worker_sms_mode():
     """
-    Returns whether the running Celery worker has SPARROW_SMS_USE_MOCK enabled.
-    Used by E2E verification to confirm the Celery worker is in mock mode before tests run.
+    Returns the active SMS_MODE in the running Celery worker ('test' or 'live').
     """
-    from django.conf import settings
-    return bool(getattr(settings, 'SPARROW_SMS_USE_MOCK', True))
+    from notifications.services.sms_email_service import get_effective_sms_mode
+    return get_effective_sms_mode()
+
 
 

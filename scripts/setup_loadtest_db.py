@@ -33,7 +33,6 @@ def main():
     # 1. Create database and extensions if needed via psql
     loadtest_env = {
         'DB_NAME': 'cgms_loadtest',
-        'SPARROW_SMS_USE_MOCK': 'true',
         'WHATSAPP_USE_MOCK': 'true',
     }
 

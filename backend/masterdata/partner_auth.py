@@ -45,7 +45,7 @@ class HasPartnerAPIKey(permissions.BasePermission):
         elif env_val == 'staging':
             is_staging = True
         else:
-            is_staging = getattr(settings, 'SPARROW_SMS_USE_MOCK', True) or getattr(settings, 'DEBUG', False)
+            is_staging = getattr(settings, 'DEBUG', False) or (getattr(settings, 'SMS_MODE', 'test') == 'test')
         is_sandbox_key = key_obj.prefix.startswith('cgms_test_') or key_obj.key_type == PartnerAPIKey.KeyType.SANDBOX
         is_live_key = key_obj.prefix.startswith('cgms_live_') or key_obj.key_type == PartnerAPIKey.KeyType.PRODUCTION
 

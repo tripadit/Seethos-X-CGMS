@@ -112,37 +112,57 @@ cd /Users/adittripathi/Downloads/CGMS/backend
 Secrets and gateway credentials reside in `backend/.env` (which is gitignored):
 
 ```ini
+# SMS Runtime Gateway Mode & Protection:
+# 'test': real SMS strictly restricted to allowlisted numbers (default; always used when DEBUG=True)
+# 'live': real SMS to all valid Nepali mobile numbers (production only)
+SMS_MODE=test
+SMS_ALLOWLIST=9867071401,9705689558
+
 # Sparrow SMS (Nepal SMS Gateway)
-SPARROW_SMS_TOKEN=v2_mWM4nL67daKGRx6Pj3cDP9e3Ezv.jfCB
+SPARROW_SMS_TOKEN=your_sparrow_token_here
 SPARROW_SMS_FROM=TheAlert
 SPARROW_SMS_API_URL=https://api.sparrowsms.com/v2/sms/
 SPARROW_SMS_CREDIT_URL=https://api.sparrowsms.com/v2/credit/
-SPARROW_SMS_USE_MOCK=false                    # Set to false for live SMS delivery!
 
-# WhatsApp Business Platform Cloud API
-WHATSAPP_API_URL=https://graph.facebook.com/v21.0
-WHATSAPP_PHONE_NUMBER_ID=
-WHATSAPP_ACCESS_TOKEN=
-WHATSAPP_APP_SECRET=cgms_meta_test_secret_998877
-WHATSAPP_VERIFY_TOKEN=cgms_meta_webhook_verify_token_2026
+# Configurable Quotas & Caps:
+OTP_HOURLY_CAP=200
+OTP_DAILY_CAP=1000
+SMS_DAILY_CAP=2000
+
+# WhatsApp Business Platform Cloud API (Paused)
+WHATSAPP_ENABLED=false
 WHATSAPP_USE_MOCK=true
 ```
+
+### Sparrow IP Whitelist Note:
+Sparrow SMS requires the calling server's IP address to be whitelisted in the Sparrow SMS developer console. Your local/home IP can change over time:
+- Check your current external IP address:
+  ```bash
+  curl -s https://api.ipify.org
+  ```
+- If SMS dispatch fails with Sparrow error **1001** (`Unauthorized IP`), log in to the Sparrow SMS console and add your current public IP to the IP whitelist.
 
 ---
 
 ## 6. Verification & Test Commands
 
-### Run Full 15-Step End-to-End Live System Verification:
-Validates OTP registration, 13-ward PostGIS boundaries, duplicate detection, exact-text dispatch, swipe-to-reply matching, and live Sparrow SMS gateway:
+### Run Interactive Real Smoke Test:
+Runs an interactive test with real SMS dispatch to an allowlisted number:
 ```bash
 cd /Users/adittripathi/Downloads/CGMS
-.venv/bin/python scripts/verify_e2e.py
+.venv/bin/python scripts/real_smoke_test.py
 ```
 
-### Run Django Unit Test Suite (36 Tests):
+### Check SMS Mode & Allowlist Status:
 ```bash
-cd /Users/adittripathi/Downloads/CGMS/backend
-../.venv/bin/python manage.py test
+./deploy/sms_mode.sh status
+```
+
+### Run Django Automated Test Suite:
+All automated tests run safely using the in-memory fake client:
+```bash
+cd /Users/adittripathi/Downloads/CGMS
+.venv/bin/python backend/manage.py test authentication masterdata grievances notifications tests
 ```
 
 ### Test Live Sparrow SMS Balance via CLI:

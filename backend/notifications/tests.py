@@ -18,7 +18,7 @@ from masterdata.models import Ward, Department, Category
 from grievances.models import Complaint, DepartmentReplyLog, OutboundWhatsAppMessage
 from notifications.models import NotificationLog, UnmatchedWhatsAppReply, WhatsAppConversationWindow, WhatsAppHealthStatus
 from notifications.tasks import send_notification_task, check_whatsapp_health_task
-from notifications.apps import production_safety_check
+from notifications.apps import production_safety_check, sms_startup_safety_check
 from notifications.services.whatsapp_service import (
     normalize_phone_number,
     build_template_payload,
@@ -946,30 +946,33 @@ class SparrowSMSIntegrationTests(TestCase):
         self.assertIn("No valid receiver", res_invalid['error'])
 
     # -------------------------------------------------------------
-    # 2. Mock toggle works and makes zero network calls
+    # 2. Fake Sparrow client records messages and supports failure simulation
     # -------------------------------------------------------------
-    @override_settings(SPARROW_SMS_USE_MOCK=True, MOCK_SPARROW_SMS_SUCCESS=True)
-    @patch('requests.post')
-    def test_02_mock_toggle_no_network_calls(self, mock_post):
-        res = send_sparrow_sms('+9779800000001', 'CITIZEN_LOGIN_OTP', 'Your code is 123456')
-        mock_post.assert_not_called()
-        self.assertTrue(res['success'])
-        self.assertTrue(res['mock'])
-        self.assertEqual(res['response_code'], 200)
+    def test_02_fake_sparrow_client_toggle_and_recording(self):
+        from cgms_project.test_runner import FakeSparrowClient
+        FakeSparrowClient.reset()
+        with override_settings(SMS_MODE='test', SMS_ALLOWLIST=['9867071401']):
+            res = send_sparrow_sms('9867071401', 'CITIZEN_LOGIN_OTP', 'Your code is 123456')
+            self.assertTrue(res['success'])
+            self.assertEqual(res['response_code'], 200)
+            self.assertEqual(FakeSparrowClient.get_last_otp('9867071401'), '123456')
 
-        # Simulated mock failure
-        with override_settings(MOCK_SPARROW_SMS_SUCCESS=False):
-            res_fail = send_sparrow_sms('+9779800000001', 'CITIZEN_LOGIN_OTP', 'Your code is 123456')
-            mock_post.assert_not_called()
+            # Simulated failure via FakeSparrowClient
+            FakeSparrowClient.should_fail = True
+            FakeSparrowClient.fail_code = 1013
+            FakeSparrowClient.fail_response = "Insufficient Credits"
+            FakeSparrowClient.fail_status = 400
+            res_fail = send_sparrow_sms('9867071401', 'CITIZEN_LOGIN_OTP', 'Your code is 123456')
             self.assertFalse(res_fail['success'])
-            self.assertTrue(res_fail['mock'])
             self.assertEqual(res_fail['response_code'], 1013)
+            FakeSparrowClient.reset()
 
     # -------------------------------------------------------------
     # 3. Real outbound HTTP POST success parsing
     # -------------------------------------------------------------
     @override_settings(
-        SPARROW_SMS_USE_MOCK=False,
+        SMS_MODE='test',
+        SMS_ALLOWLIST=['9867071401'],
         SPARROW_SMS_TOKEN='live_test_token_123',
         SPARROW_SMS_FROM='CGMS',
         SPARROW_SMS_API_URL='https://api.sparrowsms.com/v2/sms/'
@@ -985,11 +988,10 @@ class SparrowSMSIntegrationTests(TestCase):
         }
         mock_post.return_value = mock_resp
 
-        res = send_sparrow_sms('+9779811223399', 'CITIZEN_LOGIN_OTP', 'Your code is 654321')
+        res = send_sparrow_sms('+9779867071401', 'CITIZEN_LOGIN_OTP', 'Your code is 654321')
         self.assertTrue(res['success'])
         self.assertEqual(res['count'], 1)
         self.assertEqual(res['response_code'], 200)
-        self.assertFalse(res['mock'])
 
         # Verify POST data passed to Sparrow API
         mock_post.assert_called_once()
@@ -997,14 +999,15 @@ class SparrowSMSIntegrationTests(TestCase):
         self.assertEqual(call_kwargs['data']['token'], 'live_test_token_123')
         self.assertEqual(call_kwargs['data']['from'], 'CGMS')
         # Crucial: local 10-digit number without +977 prefix
-        self.assertEqual(call_kwargs['data']['to'], '9811223399')
+        self.assertEqual(call_kwargs['data']['to'], '9867071401')
         self.assertEqual(call_kwargs['data']['text'], 'Your code is 654321')
 
     # -------------------------------------------------------------
     # 4. Error code mapping (1002, 1008, 1011, 1013) and NotificationLog
     # -------------------------------------------------------------
     @override_settings(
-        SPARROW_SMS_USE_MOCK=False,
+        SMS_MODE='test',
+        SMS_ALLOWLIST=['9867071401'],
         SPARROW_SMS_TOKEN='live_test_token_123',
         SPARROW_SMS_FROM='CGMS'
     )
@@ -1028,7 +1031,7 @@ class SparrowSMSIntegrationTests(TestCase):
 
             # Run async notification task for OTP (routes directly to Sparrow SMS)
             task_result = send_notification_task(
-                recipient='+9779811223399',
+                recipient='+9779867071401',
                 message_type='CITIZEN_LOGIN_OTP',
                 content=f'Testing error code {code}'
             )
@@ -1049,24 +1052,35 @@ class SparrowSMSIntegrationTests(TestCase):
         WHATSAPP_USE_MOCK=False,
         WHATSAPP_ACCESS_TOKEN='bad_wa_token',
         WHATSAPP_PHONE_NUMBER_ID='12345',
-        SPARROW_SMS_USE_MOCK=True,
-        MOCK_SPARROW_SMS_SUCCESS=True
+        SMS_MODE='test',
+        SMS_ALLOWLIST=['9867071401'],
+        WHATSAPP_ENABLED=True
     )
     @patch('requests.post')
-    @override_settings(WHATSAPP_ENABLED=True)
     def test_05_whatsapp_failure_triggers_sparrow_fallback(self, mock_post):
-        # Simulate Meta API error on WhatsApp call
-        mock_resp = MagicMock()
-        mock_resp.status_code = 400
-        mock_resp.headers = {'content-type': 'application/json'}
-        mock_resp.json.return_value = {
-            'error': {'message': 'Template not found', 'code': 100}
-        }
-        mock_post.return_value = mock_resp
+        def wa_fail_sparrow_ok(url, *args, **kwargs):
+            mock_r = MagicMock()
+            if 'graph.facebook.com' in str(url):
+                mock_r.status_code = 400
+                mock_r.headers = {'content-type': 'application/json'}
+                mock_r.json.return_value = {
+                    'error': {'message': 'Template not found', 'code': 100}
+                }
+            else:
+                mock_r.status_code = 200
+                mock_r.headers = {'content-type': 'application/json'}
+                mock_r.json.return_value = {
+                    'response_code': 200,
+                    'response': '1 messages has been queued for delivery',
+                    'count': 1
+                }
+            return mock_r
+
+        mock_post.side_effect = wa_fail_sparrow_ok
 
         # Standard grievance notification (attempts WhatsApp first, then falls back to SMS)
         result = send_notification_task(
-            recipient='+9779800000001',
+            recipient='+9779867071401',
             message_type='CITIZEN_REGISTRATION',
             content='Your grievance CGMS-2026-SMS001 was registered.',
             complaint_id=self.complaint.id
@@ -1080,29 +1094,47 @@ class SparrowSMSIntegrationTests(TestCase):
         self.assertEqual(log.fallback_channel, 'SMS')
         self.assertIn("Recovered via Sparrow SMS fallback", log.error_message)
 
-        # Test both channels failing
-        with override_settings(MOCK_SPARROW_SMS_SUCCESS=False):
-            result_both_fail = send_notification_task(
-                recipient='+9779800000001',
-                message_type='CITIZEN_REGISTRATION',
-                content='Testing failure of both channels.',
-                complaint_id=self.complaint.id
-            )
-            self.assertEqual(result_both_fail['status'], 'FAILED')
-            fail_log = NotificationLog.objects.get(id=result_both_fail['log_id'])
-            self.assertEqual(fail_log.status, NotificationLog.Status.FAILED)
-            self.assertEqual(fail_log.fallback_channel, 'SMS')
-            self.assertIn('WhatsApp: Meta Cloud API Error (100)', fail_log.error_message)
-            self.assertIn('SMS: Sparrow SMS Error (1013)', fail_log.error_message)
+        # Test both channels failing (WhatsApp and Sparrow both fail)
+        def fail_both(url, *args, **kwargs):
+            mock_r = MagicMock()
+            if 'graph.facebook.com' in str(url):
+                mock_r.status_code = 400
+                mock_r.headers = {'content-type': 'application/json'}
+                mock_r.json.return_value = {
+                    'error': {'message': 'Template not found', 'code': 100}
+                }
+            else:
+                mock_r.status_code = 400
+                mock_r.headers = {'content-type': 'application/json'}
+                mock_r.json.return_value = {
+                    'response_code': 1013,
+                    'response': 'Insufficient Credits',
+                    'count': 0
+                }
+            return mock_r
+
+        mock_post.side_effect = fail_both
+        result_both_fail = send_notification_task(
+            recipient='+9779867071401',
+            message_type='CITIZEN_REGISTRATION',
+            content='Testing failure of both channels.',
+            complaint_id=self.complaint.id
+        )
+        self.assertEqual(result_both_fail['status'], 'FAILED')
+        fail_log = NotificationLog.objects.get(id=result_both_fail['log_id'])
+        self.assertEqual(fail_log.status, NotificationLog.Status.FAILED)
+        self.assertEqual(fail_log.fallback_channel, 'SMS')
+        self.assertIn('WhatsApp: Meta Cloud API Error (100)', fail_log.error_message)
+        self.assertIn('SMS: Sparrow SMS Error (1013)', fail_log.error_message)
 
     # -------------------------------------------------------------
     # 6. Direct OTP routing through Sparrow SMS client
     # -------------------------------------------------------------
-    @override_settings(SPARROW_SMS_USE_MOCK=True, MOCK_SPARROW_SMS_SUCCESS=True)
+    @override_settings(SMS_MODE='test', SMS_ALLOWLIST=['9867071401'])
     def test_06_direct_otp_routes_to_sparrow_sms(self):
         otp_msg = "Your CGMS verification code is: 554433. Valid for 10 minutes."
         result = send_notification_task(
-            recipient='+9779800000001',
+            recipient='+9779867071401',
             message_type='CITIZEN_LOGIN_OTP',
             content=otp_msg
         )
@@ -1130,17 +1162,9 @@ class SparrowSMSIntegrationTests(TestCase):
         cit_resp = self.client.get(url)
         self.assertEqual(cit_resp.status_code, status.HTTP_403_FORBIDDEN)
 
-        # Super Admin access - Mock Mode
-        self.client.force_authenticate(user=self.admin_user)
-        with override_settings(SPARROW_SMS_USE_MOCK=True):
-            res_mock = self.client.get(url)
-            self.assertEqual(res_mock.status_code, status.HTTP_200_OK)
-            self.assertEqual(res_mock.data.get('display_text'), 'Mock mode')
-            self.assertTrue(res_mock.data['mock'])
-
         # Super Admin access - Real Mode with patched HTTP GET
+        self.client.force_authenticate(user=self.admin_user)
         with override_settings(
-            SPARROW_SMS_USE_MOCK=False,
             SPARROW_SMS_TOKEN='live_token_777',
             SPARROW_SMS_CREDIT_URL='https://api.sparrowsms.com/v2/credit/'
         ):
@@ -1157,7 +1181,6 @@ class SparrowSMSIntegrationTests(TestCase):
                 self.assertEqual(res_live.status_code, status.HTTP_200_OK)
                 self.assertEqual(res_live.data['credits_available'], 450)
                 self.assertEqual(res_live.data['response_code'], 200)
-                self.assertFalse(res_live.data['mock'])
 
                 # Verify GET query param ?token=live_token_777
                 mock_get.assert_called_once()
@@ -1166,7 +1189,6 @@ class SparrowSMSIntegrationTests(TestCase):
     # -------------------------------------------------------------
     # 8. Multi-segment SMS billing parts calculation & logging
     # -------------------------------------------------------------
-    @override_settings(SPARROW_SMS_USE_MOCK=True, MOCK_SPARROW_SMS_SUCCESS=True)
     def test_08_sms_parts_multi_segment_calculation_and_logging(self):
         # 1. Standard GSM-7 / ASCII under 160 characters -> 1 segment
         ascii_short = "Your grievance CGMS-2026-001 has been registered."
@@ -1189,35 +1211,36 @@ class SparrowSMSIntegrationTests(TestCase):
         self.assertGreaterEqual(parts_dev_long, 2)
 
         # Verify logged NotificationLog records sms_parts
-        res = send_notification_task(
-            recipient='+9779800000001',
-            message_type='CITIZEN_LOGIN_OTP',
-            content=devanagari_long
-        )
-        self.assertEqual(res['status'], 'SENT')
-        log = NotificationLog.objects.get(id=res['log_id'])
-        self.assertEqual(log.sms_parts, parts_dev_long)
+        with override_settings(SMS_MODE='test', SMS_ALLOWLIST=['9867071401']):
+            res = send_notification_task(
+                recipient='+9779867071401',
+                message_type='CITIZEN_LOGIN_OTP',
+                content=devanagari_long
+            )
+            self.assertEqual(res['status'], 'SENT')
+            log = NotificationLog.objects.get(id=res['log_id'])
+            self.assertEqual(log.sms_parts, parts_dev_long)
 
     def test_sms_allowlist_enforcement(self):
         """SMS_ALLOWLIST blocks any number not explicitly permitted when active or in DEBUG mode."""
         from notifications.services.sms_email_service import send_sparrow_sms
 
-        with override_settings(DEBUG=True, SMS_ALLOWLIST='9800000001'):
+        with override_settings(DEBUG=True, SMS_MODE='test', SMS_ALLOWLIST=['9867071401']):
             # Permitted number
-            res_allowed = send_sparrow_sms('9800000001', 'Allowed SMS text')
+            res_allowed = send_sparrow_sms('9867071401', 'Allowed SMS text')
             self.assertEqual(res_allowed['status'], 'SENT')
 
             # Blocked number
-            res_blocked = send_sparrow_sms('9800000002', 'Blocked SMS text')
+            res_blocked = send_sparrow_sms('9841234567', 'Blocked SMS text')
             self.assertEqual(res_blocked['status'], 'blocked')
             self.assertEqual(res_blocked['reason'], 'BLOCKED_BY_ALLOWLIST')
 
     def test_sms_allowlist_open_in_production(self):
-        """When DEBUG=False and SMS_ALLOWLIST is empty, all valid Nepali numbers are allowed."""
+        """When DEBUG=False and SMS_MODE=live, valid Nepali numbers are allowed."""
         from notifications.services.sms_email_service import send_sparrow_sms
 
-        with override_settings(DEBUG=False, SMS_ALLOWLIST='', SPARROW_SMS_USE_MOCK=True):
-            res = send_sparrow_sms('9800000001', 'Production SMS text')
+        with override_settings(DEBUG=False, SMS_MODE='live', SMS_ALLOWLIST=''):
+            res = send_sparrow_sms('9867071401', 'Production SMS text')
             self.assertEqual(res['status'], 'SENT')
 
     def test_sms_templates_branding(self):
@@ -1256,13 +1279,12 @@ class SparrowSMSIntegrationTests(TestCase):
         self.assertIn(brand_ne, citizen_resolved_template("CGMS-TEST", "समाधान गरियो", "ne"))
         self.assertIn(brand_ne, contact_change_otp_template("Roads", "654321", "ne"))
 
-    def test_sparrow_sms_credit_mock_mode_display(self):
-        """Credit check in mock mode returns mock: True and display_text: 'Mock mode'."""
-        with override_settings(SPARROW_SMS_USE_MOCK=True):
-            credit_data = check_sparrow_sms_credit()
-            self.assertTrue(credit_data['mock'])
-            self.assertEqual(credit_data['display_text'], 'Mock mode')
-            self.assertIsNone(credit_data['credits_available'])
+    def test_sparrow_sms_credit_missing_token_display(self):
+        """Credit check with missing token returns error response with 0 credits."""
+        with override_settings(SPARROW_SMS_TOKEN=''):
+            credit_data = check_sparrow_sms_credit(force_refresh=True)
+            self.assertEqual(credit_data['response_code'], 1002)
+            self.assertEqual(credit_data['credits'], 0)
 
     def test_whatsapp_disabled_webhook_and_health_return_404(self):
         """When WHATSAPP_ENABLED=False, WhatsApp webhook and health endpoints return 404."""
@@ -1556,7 +1578,6 @@ class WhatsAppProductionReadinessTests(TestCase):
     # -------------------------------------------------------------
     # 4. Delivery 'failed' status triggers Sparrow SMS fallback
     # -------------------------------------------------------------
-    @override_settings(SPARROW_SMS_USE_MOCK=True, MOCK_SPARROW_SMS_SUCCESS=True)
     def test_04_delivery_failed_triggers_sparrow_sms_fallback_and_logs_meta_error(self):
         wamid = 'wamid.HBgLMjAyNjExMTExMRUCMRIA_FAIL'
 
@@ -1638,7 +1659,7 @@ class WhatsAppProductionReadinessTests(TestCase):
     # -------------------------------------------------------------
     # 5. 24-Hour Customer Care Window Rule
     # -------------------------------------------------------------
-    @override_settings(WHATSAPP_USE_MOCK=True, SPARROW_SMS_USE_MOCK=True, MOCK_SPARROW_SMS_SUCCESS=True)
+    @override_settings(WHATSAPP_USE_MOCK=True)
     def test_05_24_hour_customer_care_window_rule(self):
         dept_phone = self.dept.head_phone
         from datetime import timedelta
@@ -1705,7 +1726,7 @@ class WhatsAppProductionReadinessTests(TestCase):
     # -------------------------------------------------------------
     # 6. Citizen WhatsApp consent gating (No consent -> SMS only)
     # -------------------------------------------------------------
-    @override_settings(WHATSAPP_USE_MOCK=True, SPARROW_SMS_USE_MOCK=True, MOCK_SPARROW_SMS_SUCCESS=True)
+    @override_settings(WHATSAPP_USE_MOCK=True)
     def test_06_citizen_whatsapp_consent_gating(self):
         # 1. Citizen WITH consent -> WhatsApp channel attempted
         self.citizen.whatsapp_consent = True
@@ -1747,7 +1768,6 @@ class WhatsAppProductionReadinessTests(TestCase):
         with override_settings(
             DEBUG=False,
             WHATSAPP_USE_MOCK=True,
-            SPARROW_SMS_USE_MOCK=False,
             WHATSAPP_ACCESS_TOKEN='tok',
             WHATSAPP_PHONE_NUMBER_ID='num',
             WHATSAPP_BUSINESS_ACCOUNT_ID='waba',
@@ -1764,7 +1784,6 @@ class WhatsAppProductionReadinessTests(TestCase):
         with override_settings(
             DEBUG=False,
             WHATSAPP_USE_MOCK=False,
-            SPARROW_SMS_USE_MOCK=False,
             WHATSAPP_ACCESS_TOKEN='',
             WHATSAPP_PHONE_NUMBER_ID='',
             WHATSAPP_BUSINESS_ACCOUNT_ID='',
@@ -1782,11 +1801,11 @@ class WhatsAppProductionReadinessTests(TestCase):
             self.assertEqual(res_otp.status_code, status.HTTP_200_OK)
             self.assertNotIn('debug_otp', res_otp.data, "debug_otp MUST NOT leak when DEBUG=False!")
 
-        # Verify debug_otp is returned in development when DEBUG=True
+        # Verify debug_otp is NEVER returned even when DEBUG=True
         with override_settings(DEBUG=True):
             res_dev_otp = self.client.post('/api/v1/auth/citizen/request-otp/', {'phone': '9800000003'})
             self.assertEqual(res_dev_otp.status_code, status.HTTP_200_OK)
-            self.assertIn('debug_otp', res_dev_otp.data)
+            self.assertNotIn('debug_otp', res_dev_otp.data)
 
     # -------------------------------------------------------------
     # 8. WhatsApp Health Task & Super Admin Health View
@@ -1889,7 +1908,6 @@ class NotificationSafetyTests(TestCase):
         with override_settings(
             DEBUG=False,
             WHATSAPP_USE_MOCK=False,
-            SPARROW_SMS_USE_MOCK=False,
             WHATSAPP_ACCESS_TOKEN='tok',
             WHATSAPP_PHONE_NUMBER_ID='num',
             WHATSAPP_BUSINESS_ACCOUNT_ID='waba',
@@ -1907,7 +1925,6 @@ class NotificationSafetyTests(TestCase):
         with override_settings(
             DEBUG=False,
             WHATSAPP_USE_MOCK=False,
-            SPARROW_SMS_USE_MOCK=False,
             WHATSAPP_ACCESS_TOKEN='tok',
             WHATSAPP_PHONE_NUMBER_ID='num',
             WHATSAPP_BUSINESS_ACCOUNT_ID='waba',
@@ -1924,7 +1941,6 @@ class NotificationSafetyTests(TestCase):
         with override_settings(
             DEBUG=False,
             WHATSAPP_USE_MOCK=False,
-            SPARROW_SMS_USE_MOCK=False,
             WHATSAPP_ACCESS_TOKEN='tok',
             WHATSAPP_PHONE_NUMBER_ID='num',
             WHATSAPP_BUSINESS_ACCOUNT_ID='waba',
@@ -1941,7 +1957,6 @@ class NotificationSafetyTests(TestCase):
         with override_settings(
             DEBUG=False,
             WHATSAPP_USE_MOCK=False,
-            SPARROW_SMS_USE_MOCK=False,
             WHATSAPP_ACCESS_TOKEN='tok',
             WHATSAPP_PHONE_NUMBER_ID='num',
             WHATSAPP_BUSINESS_ACCOUNT_ID='waba',
@@ -1959,7 +1974,6 @@ class NotificationSafetyTests(TestCase):
             DEBUG=False,
             ENVIRONMENT='production',
             WHATSAPP_USE_MOCK=False,
-            SPARROW_SMS_USE_MOCK=False,
             WHATSAPP_ACCESS_TOKEN='tok',
             WHATSAPP_PHONE_NUMBER_ID='num',
             WHATSAPP_BUSINESS_ACCOUNT_ID='waba',
@@ -1979,7 +1993,6 @@ class NotificationSafetyTests(TestCase):
             DEBUG=False,
             ENVIRONMENT='production',
             WHATSAPP_USE_MOCK=False,
-            SPARROW_SMS_USE_MOCK=False,
             WHATSAPP_ACCESS_TOKEN='tok',
             WHATSAPP_PHONE_NUMBER_ID='num',
             WHATSAPP_BUSINESS_ACCOUNT_ID='waba',
@@ -1999,7 +2012,6 @@ class NotificationSafetyTests(TestCase):
             DEBUG=False,
             ENVIRONMENT='production',
             WHATSAPP_USE_MOCK=False,
-            SPARROW_SMS_USE_MOCK=False,
             WHATSAPP_ACCESS_TOKEN='tok',
             WHATSAPP_PHONE_NUMBER_ID='num',
             WHATSAPP_BUSINESS_ACCOUNT_ID='waba',
@@ -2021,7 +2033,7 @@ class NotificationSafetyTests(TestCase):
         from notifications.services.sms_email_service import send_sparrow_sms, TEST_PHONE_NUMBERS
 
         # 1. Exact numbers in TEST_PHONE_NUMBERS are rejected by real send path
-        with override_settings(SPARROW_SMS_USE_MOCK=False, SPARROW_SMS_TOKEN='token', SMS_ALLOWLIST=[]):
+        with override_settings(DEBUG=False, SMS_MODE='live', SPARROW_SMS_TOKEN='token'):
             res = send_sparrow_sms(
                 recipient="9800000001",
                 message_type="CITIZEN_LOGIN_OTP",
@@ -2031,22 +2043,22 @@ class NotificationSafetyTests(TestCase):
             self.assertEqual(res['status'], 'blocked')
             self.assertEqual(res['reason'], 'TEST_PHONE_NUMBER_REJECTED')
 
-        # 2. Real numbers 9811223399 and 9800123456 are NOT blocked by test phone guard
-        self.assertNotIn("9811223399", TEST_PHONE_NUMBERS)
+        # 2. Real numbers 9867071401 and 9800123456 are NOT blocked by test phone guard
+        self.assertNotIn("9867071401", TEST_PHONE_NUMBERS)
         self.assertNotIn("9800123456", TEST_PHONE_NUMBERS)
-        with override_settings(SPARROW_SMS_USE_MOCK=False, SPARROW_SMS_TOKEN='token', SMS_ALLOWLIST=[]):
+        with override_settings(DEBUG=False, SMS_MODE='live', SPARROW_SMS_TOKEN='token'):
             with patch('requests.post') as mock_post:
                 mock_post.return_value = MagicMock(
                     status_code=200,
                     json=lambda: {"count": 1, "response_code": 200, "response": "1 SMS Part Sent"}
                 )
-                res_9811 = send_sparrow_sms(
-                    recipient="9811223399",
+                res_allow = send_sparrow_sms(
+                    recipient="9867071401",
                     message_type="CITIZEN_LOGIN_OTP",
                     content="Allowed send"
                 )
-                self.assertTrue(res_9811['success'])
-                self.assertNotEqual(res_9811.get('status'), 'blocked')
+                self.assertTrue(res_allow['success'])
+                self.assertNotEqual(res_allow.get('status'), 'blocked')
 
                 res_9800 = send_sparrow_sms(
                     recipient="9800123456",
@@ -2063,10 +2075,9 @@ class NotificationSafetyTests(TestCase):
         resp = self.client.get('/api/v1/config-status/')
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
-        self.assertIn('sms_mock', data)
-        self.assertIn('debug', data)
-        self.assertIsInstance(data['sms_mock'], bool)
+        self.assertEqual(set(data.keys()), {'debug', 'db_name', 'sms_mode'})
         self.assertIsInstance(data['debug'], bool)
+        self.assertIsInstance(data['sms_mode'], str)
 
         # Confirm no secrets leaked
         self.assertNotIn('token', data)
@@ -2079,12 +2090,10 @@ class NotificationSafetyTests(TestCase):
     # -------------------------------------------------------------
     def test_06_get_celery_worker_sms_mode_task(self):
         from notifications.tasks import get_celery_worker_sms_mode
-        with override_settings(SPARROW_SMS_USE_MOCK=True):
-            result = get_celery_worker_sms_mode()
-            self.assertTrue(result)
-        with override_settings(SPARROW_SMS_USE_MOCK=False):
-            result_false = get_celery_worker_sms_mode()
-            self.assertFalse(result_false)
+        with override_settings(DEBUG=True, SMS_MODE='test', SMS_ALLOWLIST=['9867071401']):
+            self.assertEqual(get_celery_worker_sms_mode(), 'test')
+        with override_settings(DEBUG=False, SMS_MODE='live'):
+            self.assertEqual(get_celery_worker_sms_mode(), 'live')
 
 
 class NotificationIdempotencyTests(TestCase):
@@ -2092,10 +2101,10 @@ class NotificationIdempotencyTests(TestCase):
         from django.core.cache import cache
         cache.clear()
 
-    @override_settings(SPARROW_SMS_USE_MOCK=True, SMS_ALLOWLIST=[])
+    @override_settings(SMS_MODE='test', SMS_ALLOWLIST=['9867071401'])
     def test_two_otp_requests_for_same_phone_send_two_sms(self):
         """a) 2 OTP requests for the same phone 2 minutes apart -> 2 SMS sent"""
-        phone = "9800000021"
+        phone = "9867071401"
         res1 = send_notification_task(
             recipient=phone,
             message_type="CITIZEN_LOGIN_OTP",
@@ -2114,10 +2123,10 @@ class NotificationIdempotencyTests(TestCase):
         logs = NotificationLog.objects.filter(recipient=phone, message_type="CITIZEN_LOGIN_OTP")
         self.assertEqual(logs.count(), 2)
 
-    @override_settings(SPARROW_SMS_USE_MOCK=True, SMS_ALLOWLIST=[])
+    @override_settings(SMS_MODE='test', SMS_ALLOWLIST=['9867071401'])
     def test_resolve_reopen_resolve_sends_two_resolved_sms(self):
         """b) resolve -> reopen -> resolve again -> 2 'resolved' SMS sent"""
-        phone = "9800000022"
+        phone = "9867071401"
         complaint_id = 9999
 
         # First resolution notification
@@ -2141,10 +2150,10 @@ class NotificationIdempotencyTests(TestCase):
         logs = NotificationLog.objects.filter(recipient=phone, message_type="CITIZEN_RESOLUTION_NOTICE")
         self.assertEqual(logs.count(), 2)
 
-    @override_settings(SPARROW_SMS_USE_MOCK=True, SMS_ALLOWLIST=[])
+    @override_settings(SMS_MODE='test', SMS_ALLOWLIST=['9867071401'])
     def test_celery_retry_of_same_event_sends_only_one_sms(self):
         """c) a Celery retry of the same event -> only 1 SMS"""
-        phone = "9800000023"
+        phone = "9867071401"
         shared_event_id = "event-retry-unique-uuid-12345"
 
         # First attempt of event
@@ -2188,24 +2197,24 @@ class SMSModeAndProductionSwitchTests(TestCase):
             is_staff=True
         )
 
-    # 1. mock mode: no HTTP call ever
-    @override_settings(SMS_MODE='mock', SPARROW_SMS_USE_MOCK=True, SPARROW_SMS_TOKEN='test_token', SPARROW_SMS_FROM='TheAlert')
-    @patch('requests.post')
-    def test_01_mock_mode_no_http_call_ever(self, mock_post):
-        res = send_sparrow_sms(
-            recipient='9800000001',
-            message_type='CITIZEN_LOGIN_OTP',
-            content='Your OTP is 123456'
-        )
-        self.assertTrue(res['success'])
-        self.assertTrue(res['mock'])
-        mock_post.assert_not_called()
+    # 1. Startup safety check: refuse to start if credentials or allowlist are missing
+    def test_01_startup_safety_check_missing_config(self):
+        with override_settings(
+            SPARROW_SMS_TOKEN='',
+            SPARROW_SMS_FROM='',
+            SMS_MODE='test',
+            SMS_ALLOWLIST=[]
+        ):
+            errors = sms_startup_safety_check(force=True)
+            self.assertTrue(len(errors) > 0)
+            self.assertIn('SPARROW_SMS_TOKEN', errors[0])
+            self.assertIn('SPARROW_SMS_FROM', errors[0])
+            self.assertIn('SMS_ALLOWLIST', errors[0])
 
     # 2. test mode: allowlisted sent, non-allowlisted blocked, empty allowlist blocks all
     @override_settings(
         SMS_MODE='test',
-        SPARROW_SMS_USE_MOCK=False,
-        SMS_ALLOWLIST=['9867071401', '9705689558'],
+        SMS_ALLOWLIST=['9867071401'],
         SPARROW_SMS_TOKEN='test_token',
         SPARROW_SMS_FROM='TheAlert'
     )
@@ -2251,7 +2260,6 @@ class SMSModeAndProductionSwitchTests(TestCase):
     @override_settings(
         SMS_MODE='live',
         DEBUG=False,
-        SPARROW_SMS_USE_MOCK=False,
         SPARROW_SMS_TOKEN='test_token',
         SPARROW_SMS_FROM='TheAlert'
     )
@@ -2298,7 +2306,6 @@ class SMSModeAndProductionSwitchTests(TestCase):
     @override_settings(
         SMS_MODE='live',
         DEBUG=True,
-        SPARROW_SMS_USE_MOCK=False,
         SMS_ALLOWLIST=['9867071401'],
         SPARROW_SMS_TOKEN='test_token',
         SPARROW_SMS_FROM='TheAlert'
@@ -2329,19 +2336,23 @@ class SMSModeAndProductionSwitchTests(TestCase):
         self.assertTrue(res_allow['success'])
         mock_post.assert_called_once()
 
-    # 5. production + mock refuses to start
-    def test_05_production_with_mock_refuses_to_start(self):
+    # 5. Production check: missing credentials or allowlist refuses to start
+    def test_05_production_missing_config_refuses_to_start(self):
         with override_settings(
             ENVIRONMENT='production',
-            SMS_MODE='mock',
-            SPARROW_SMS_USE_MOCK=True,
+            SPARROW_SMS_TOKEN='',
+            SPARROW_SMS_FROM='',
+            SMS_MODE='test',
+            SMS_ALLOWLIST=[],
             DEBUG=False
         ):
             errors = production_safety_check(None, force=True)
             error_ids = [e.id for e in errors]
-            self.assertIn('notifications.E004', error_ids)
-            mock_err = next(e for e in errors if e.id == 'notifications.E004')
-            self.assertIn("Refusing to start when SMS_MODE is 'mock'", mock_err.msg)
+            self.assertIn('notifications.E001', error_ids)
+            msg = next(e for e in errors if e.id == 'notifications.E001').msg
+            self.assertIn('SPARROW_SMS_TOKEN', msg)
+            self.assertIn('SPARROW_SMS_FROM', msg)
+            self.assertIn('SMS_ALLOWLIST', msg)
 
     # 6. sms_mode.sh: run it against a temporary .env and check the result
     def test_06_sms_mode_script_execution(self):
@@ -2351,7 +2362,7 @@ class SMSModeAndProductionSwitchTests(TestCase):
         self.assertTrue(os.path.exists(script_path), f"Script not found at {script_path}")
 
         with tempfile.NamedTemporaryFile('w', delete=False) as tf:
-            tf.write("SMS_MODE=mock\nSPARROW_SMS_USE_MOCK=true\nSMS_ALLOWLIST=\n")
+            tf.write("SMS_MODE=test\nSMS_ALLOWLIST=\n")
             temp_env = tf.name
 
         try:
@@ -2363,7 +2374,7 @@ class SMSModeAndProductionSwitchTests(TestCase):
                 text=True
             )
             self.assertEqual(res_status.returncode, 0)
-            self.assertIn('Current SMS Mode: mock', res_status.stdout)
+            self.assertIn('Current SMS Mode: test', res_status.stdout)
             self.assertIn('Allowlisted numbers count: 0', res_status.stdout)
 
             # 2. Test test action with SKIP_VERIFY=true
@@ -2378,9 +2389,9 @@ class SMSModeAndProductionSwitchTests(TestCase):
             with open(temp_env, 'r') as f:
                 content = f.read()
             self.assertIn('SMS_MODE=test', content)
-            self.assertIn('SMS_ALLOWLIST=9867071401,9705689558', content)
+            self.assertIn('SMS_ALLOWLIST=9867071401', content)
 
-            # Status now shows test with 2 allowlisted numbers
+            # Status now shows test with 1 allowlisted number
             res_status_2 = subprocess.run(
                 [script_path, 'status'],
                 env={**os.environ, 'ENV_FILE': temp_env},
@@ -2389,7 +2400,7 @@ class SMSModeAndProductionSwitchTests(TestCase):
             )
             self.assertEqual(res_status_2.returncode, 0)
             self.assertIn('Current SMS Mode: test', res_status_2.stdout)
-            self.assertIn('Allowlisted numbers count: 2', res_status_2.stdout)
+            self.assertIn('Allowlisted numbers count: 1', res_status_2.stdout)
 
             # 3. Test live action with SKIP_VERIFY=true
             res_live = subprocess.run(
@@ -2427,9 +2438,9 @@ class SMSModeAndProductionSwitchTests(TestCase):
     # 7. The 80% alert fires once per day
     @override_settings(
         OTP_DAILY_CAP=1000,
-        SUPER_ADMIN_PHONE='9705689558',
-        SMS_MODE='mock',
-        SPARROW_SMS_USE_MOCK=True
+        SUPER_ADMIN_PHONE='9867071401',
+        SMS_MODE='test',
+        SMS_ALLOWLIST=['9867071401']
     )
     def test_07_eighty_percent_alert_fires_once_per_day(self):
         from django.core.cache import cache
@@ -2450,15 +2461,14 @@ class SMSModeAndProductionSwitchTests(TestCase):
             check_80_percent_cap_warnings()
             self.assertEqual(mock_send.call_count, 1, "80% alert must fire only ONCE per day per cap")
 
-    # 8. Anonymous request to /config-status/ returns ONLY the 4 fields
+    # 8. Anonymous request to /config-status/ returns ONLY the public fields
     def test_08_anonymous_config_status_returns_only_four_fields(self):
         self.client.logout()
         resp = self.client.get('/api/v1/config-status/')
         self.assertEqual(resp.status_code, 200)
         data = resp.json()
-        expected_keys = {'sms_mock', 'debug', 'db_name', 'sms_mode'}
+        expected_keys = {'debug', 'db_name', 'sms_mode'}
         self.assertEqual(set(data.keys()), expected_keys)
-        self.assertIsInstance(data['sms_mock'], bool)
         self.assertIsInstance(data['debug'], bool)
         self.assertIsInstance(data['db_name'], str)
         self.assertIsInstance(data['sms_mode'], str)
@@ -2506,7 +2516,6 @@ class SMSModeAndProductionSwitchTests(TestCase):
 
     # 10. Sparrow credit API is called at most once per 5 minutes (cached)
     @override_settings(
-        SPARROW_SMS_USE_MOCK=False,
         SPARROW_SMS_TOKEN='live_test_token',
         SPARROW_SMS_CREDIT_URL='https://api.sparrowsms.com/v2/credit/'
     )
